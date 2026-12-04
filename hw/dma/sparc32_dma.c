@@ -71,57 +71,64 @@ enum {
 };
 
 /* Note: on sparc, the lance 16 bit bus is swapped */
-void ledma_memory_read(void *opaque, hwaddr addr,
+bool ledma_memory_read(void *opaque, hwaddr addr,
                        uint8_t *buf, int len, int do_bswap)
 {
     DMADeviceState *s = opaque;
     IOMMUState *is = (IOMMUState *)s->iommu;
+    MemTxResult res;
     int i;
 
     addr |= s->dmaregs[3];
     trace_ledma_memory_read(addr, len);
     if (do_bswap) {
-        dma_memory_read(&is->iommu_as, addr, buf, len, MEMTXATTRS_UNSPECIFIED);
+        res = dma_memory_read(&is->iommu_as, addr, buf, len,
+                              MEMTXATTRS_UNSPECIFIED);
     } else {
         addr &= ~1;
         len &= ~1;
-        dma_memory_read(&is->iommu_as, addr, buf, len, MEMTXATTRS_UNSPECIFIED);
-        for(i = 0; i < len; i += 2) {
+        res = dma_memory_read(&is->iommu_as, addr, buf, len,
+                              MEMTXATTRS_UNSPECIFIED);
+        for (i = 0; i < len; i += 2) {
             bswap16s((uint16_t *)(buf + i));
         }
     }
+    return res == MEMTX_OK;
 }
 
-void ledma_memory_write(void *opaque, hwaddr addr,
+bool ledma_memory_write(void *opaque, hwaddr addr,
                         uint8_t *buf, int len, int do_bswap)
 {
     DMADeviceState *s = opaque;
     IOMMUState *is = (IOMMUState *)s->iommu;
+    MemTxResult res = MEMTX_OK;
     int l, i;
     uint16_t tmp_buf[32];
 
     addr |= s->dmaregs[3];
     trace_ledma_memory_write(addr, len);
     if (do_bswap) {
-        dma_memory_write(&is->iommu_as, addr, buf, len,
-                         MEMTXATTRS_UNSPECIFIED);
+        res = dma_memory_write(&is->iommu_as, addr, buf, len,
+                               MEMTXATTRS_UNSPECIFIED);
     } else {
         addr &= ~1;
         len &= ~1;
         while (len > 0) {
             l = len;
-            if (l > sizeof(tmp_buf))
+            if (l > sizeof(tmp_buf)) {
                 l = sizeof(tmp_buf);
-            for(i = 0; i < l; i += 2) {
+            }
+            for (i = 0; i < l; i += 2) {
                 tmp_buf[i >> 1] = bswap16(*(uint16_t *)(buf + i));
             }
-            dma_memory_write(&is->iommu_as, addr, tmp_buf, l,
-                             MEMTXATTRS_UNSPECIFIED);
+            res |= dma_memory_write(&is->iommu_as, addr, tmp_buf, l,
+                                    MEMTXATTRS_UNSPECIFIED);
             len -= l;
             buf += l;
             addr += l;
         }
     }
+    return res == MEMTX_OK;
 }
 
 static void dma_set_irq(void *opaque, int irq, int level)
@@ -173,7 +180,7 @@ static uint64_t dma_mem_read(void *opaque, hwaddr addr,
     uint32_t saddr;
 
     saddr = (addr & DMA_MASK) >> 2;
-    trace_sparc32_dma_mem_readl(addr, s->dmaregs[saddr]);
+    trace_sparc32_dma_mem_readl(s, addr, s->dmaregs[saddr]);
     return s->dmaregs[saddr];
 }
 
@@ -184,7 +191,7 @@ static void dma_mem_write(void *opaque, hwaddr addr,
     uint32_t saddr;
 
     saddr = (addr & DMA_MASK) >> 2;
-    trace_sparc32_dma_mem_writel(addr, s->dmaregs[saddr], val);
+    trace_sparc32_dma_mem_writel(s, addr, s->dmaregs[saddr], val);
     switch (saddr) {
     case 0:
         if (val & DMA_INTREN) {
@@ -243,6 +250,15 @@ static void sparc32_dma_device_reset(DeviceState *d)
 
     memset(s->dmaregs, 0, DMA_SIZE);
     s->dmaregs[0] = DMA_VER;
+    if (object_dynamic_cast(OBJECT(d), TYPE_SPARC32_LEDMA_DEVICE)) {
+        /*
+         * Ethernet base address register: the top byte of every Lance DMA
+         * address. The PROM sets it up when it probes the chip and Solaris
+         * relies on that rather than writing it itself, so start out with
+         * the bottom of the DVMA window as the PROM leaves it.
+         */
+        s->dmaregs[3] = 0xff000000;
+    }
 }
 
 static const VMStateDescription vmstate_sparc32_dma_device = {
@@ -313,8 +329,27 @@ static void sparc32_espdma_device_realize(DeviceState *dev, Error **errp)
     esp->dma_opaque = SPARC32_DMA_DEVICE(dev);
     sysbus->it_shift = 2;
     esp->dma_enabled = 1;
+    esp->irq_delay_ns = es->esp_irq_delay_ns;
     sysbus_realize(SYS_BUS_DEVICE(sysbus), &error_fatal);
 }
+
+/*
+ * esp-irq-delay-ns: how long after the ESP sets its interrupt status the
+ * interrupt line is raised. Real hardware needs time to select a target and
+ * move data, and the OPENSTEP 4.2 kernel for SPARC relies on that: it lowers
+ * its interrupt level a few instructions before releasing a lock that its
+ * SCSI interrupt handler takes, so an interrupt that is already pending
+ * deadlocks it. The delay is host time while the race is about guest
+ * instructions, so it has to cover the guest CPU thread being descheduled
+ * right after the write: 10 us hung OPENSTEP in half the boots on a loaded
+ * host, 100 us and 200 us never did over dozens. Every command takes about
+ * nine interrupts, so don't go much higher either: 500 us costs a 64 KB read
+ * about 4 ms. Set to 0 for an immediate interrupt.
+ */
+static const Property sparc32_espdma_properties[] = {
+    DEFINE_PROP_UINT32("esp-irq-delay-ns", ESPDMADeviceState,
+                       esp_irq_delay_ns, 200 * 1000),
+};
 
 static void sparc32_espdma_device_class_init(ObjectClass *klass,
                                              const void *data)
@@ -322,6 +357,7 @@ static void sparc32_espdma_device_class_init(ObjectClass *klass,
     DeviceClass *dc = DEVICE_CLASS(klass);
 
     dc->realize = sparc32_espdma_device_realize;
+    device_class_set_props(dc, sparc32_espdma_properties);
 }
 
 static const TypeInfo sparc32_espdma_device_info = {

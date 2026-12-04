@@ -29,6 +29,7 @@ struct ESPDMADeviceState {
     DMADeviceState parent_obj;
 
     SysBusESPState esp;
+    uint32_t esp_irq_delay_ns;
 };
 
 #define TYPE_SPARC32_LEDMA_DEVICE "sparc32-ledma"
@@ -53,9 +54,9 @@ struct SPARC32DMAState {
 };
 
 /* sparc32_dma.c */
-void ledma_memory_read(void *opaque, hwaddr addr,
+bool ledma_memory_read(void *opaque, hwaddr addr,
                        uint8_t *buf, int len, int do_bswap);
-void ledma_memory_write(void *opaque, hwaddr addr,
+bool ledma_memory_write(void *opaque, hwaddr addr,
                         uint8_t *buf, int len, int do_bswap);
 void espdma_memory_read(void *opaque, uint8_t *buf, int len);
 void espdma_memory_write(void *opaque, uint8_t *buf, int len);
