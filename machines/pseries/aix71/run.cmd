@@ -1,4 +1,5 @@
 @echo off
+rem Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
 cd /d "%~dp0"
 rem SLOF runs nvramrc at every boot; it evaluates the device-tree fixes for AIX
 rem in aixrc1, the PCI graphics and USB fixes in aixrc2 and the ES1000 display
@@ -25,7 +26,7 @@ bin\windows-x86_64\qemu-system-ppc64.exe ^
  -drive file=aix71.qcow2,if=none,id=hd0,format=qcow2 ^
  -device scsi-hd,bus=vscsi1.0,drive=hd0,scsi-id=1,vendor=AIX,product=VDASD ^
  -boot order=c ^
- -device ati-vga,model=es1000,romfile=,addr=0,guest_hwcursor=true ^
+ -device radeon,model=es1000,romfile=,addr=0,guest_hwcursor=true ^
  -device nec-usb-ohci,id=usb0,addr=1 ^
  -device usb-kbd,bus=usb0.0 ^
  -device usb-mouse,bus=usb0.0 ^

@@ -2,6 +2,7 @@
  * QEMU PC System Emulator
  *
  * Copyright (c) 2003-2004 Fabrice Bellard
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -34,6 +35,7 @@
 #include "hw/southbridge/piix.h"
 #include "hw/display/ramfb.h"
 #include "hw/pci/pci.h"
+#include "hw/pci/pci_bridge.h"
 #include "hw/pci/pci_ids.h"
 #include "hw/usb/usb.h"
 #include "net/net.h"
@@ -123,6 +125,12 @@ static void pc_init1(MachineState *machine, const char *pci_type)
     uint64_t hole64_size = 0;
     PCIDevice *pci_dev;
     DeviceState *dev;
+    PCIBus *agp_bus = NULL;
+    /*
+     * The 440BX: an AGP bridge at 00:01.0 with the default VGA behind it,
+     * and the PIIX4 at 00:07.x with its USB, as on BX boards
+     */
+    bool bx = !strcmp(pci_type, TYPE_I440BX_PCI_DEVICE);
     size_t i;
 
     assert(pcmc->pci_enabled);
@@ -242,10 +250,16 @@ static void pc_init1(MachineState *machine, const char *pci_type)
 
     gsi_state = pc_gsi_create(&x86ms->gsi, true);
 
-    pci_dev = pci_new_multifunction(-1,
+    if (bx) {
+        PCIDevice *agp = pci_create_simple(pcms->pcibus, PCI_DEVFN(1, 0),
+                                           TYPE_I440BX_AGP_BRIDGE);
+        agp_bus = pci_bridge_get_sec_bus(PCI_BRIDGE(agp));
+    }
+
+    pci_dev = pci_new_multifunction(bx ? PCI_DEVFN(7, 0) : -1,
                                     pc_south_bridge_type[pcms->south_bridge]);
     object_property_set_bool(OBJECT(pci_dev), "has-usb",
-                             machine_usb(machine), &error_abort);
+                             machine_usb(machine) || bx, &error_abort);
     object_property_set_bool(OBJECT(pci_dev), "has-acpi",
                              x86_machine_is_acpi_enabled(x86ms),
                              &error_abort);
@@ -297,7 +311,20 @@ static void pc_init1(MachineState *machine, const char *pci_type)
         x86_register_ferr_irq(x86ms->gsi[13]);
     }
 
-    pc_vga_init(isa_bus, pcms->pcibus);
+    if (agp_bus) {
+        /* The default VGA goes in the AGP slot, as an AGP card if it can */
+        PCIDevice *vga = pci_vga_new();
+
+        if (vga) {
+            if (object_property_find(OBJECT(vga), "agp")) {
+                object_property_set_str(OBJECT(vga), "agp", "on",
+                                        &error_abort);
+            }
+            pci_realize_and_unref(vga, agp_bus, &error_fatal);
+        }
+    } else {
+        pc_vga_init(isa_bus, pcms->pcibus);
+    }
 
     /* init basic PC hardware */
     pc_basic_device_init(pcms, isa_bus, x86ms->gsi, x86ms->rtc,
@@ -630,6 +657,45 @@ static void pc_i440fx_machine_4_1_options(MachineClass *m)
 }
 
 DEFINE_I440FX_MACHINE(4, 1);
+
+/*
+ * An Intel 440BX AGPset board, such as an Asus P2B or an Abit BX6: the
+ * 82443BX host bridge with the AGP aperture and its GART, the PCI-to-AGP
+ * bridge with the AGP slot (bus "agp.0"), and the PIIX4 at 00:07.x.
+ */
+static GlobalProperty pc_i440bx_compat_defaults[] = {
+    /* no hotplug behind the AGP bridge */
+    { "PIIX4_PM", "acpi-pci-hotplug-with-bridge-support", "off" },
+    /* TCG has no VME, so the Pentium III goes without it, silently */
+    { X86_CPU_TYPE_NAME("pentium3"), "vme", "off" },
+};
+
+static void pc_i440bx_init(MachineState *machine)
+{
+    pc_init1(machine, TYPE_I440BX_PCI_DEVICE);
+}
+
+static void pc_i440bx_machine_options(MachineClass *m)
+{
+    PCMachineClass *pcmc = PC_MACHINE_CLASS(m);
+
+    pc_i440fx_machine_options(m);
+    pcmc->default_south_bridge = PC_SOUTH_BRIDGE_OPTION_PIIX4;
+    m->desc = "Intel 440BX AGPset PC (i440BX + AGP + PIIX4, 1998)";
+    m->alias = "bx";
+    /*
+     * A Pentium III, as on a BX board. It also has the MTRRs that old AGP
+     * drivers want for the aperture (ATI's fglrx gives up without them).
+     */
+    m->default_cpu_type = X86_CPU_TYPE_NAME("pentium3");
+    /* SeaBIOS that knows the 82443BX: shadow RAM, SMM, $PIR, MP table, MTRRs */
+    m->default_machine_opts = "firmware=bios-i440bx.bin";
+    compat_props_add(m->compat_props, pc_i440bx_compat_defaults,
+                     G_N_ELEMENTS(pc_i440bx_compat_defaults));
+}
+
+DEFINE_PC_MACHINE(i440bx, "pc-i440bx", pc_i440bx_init,
+                  pc_i440bx_machine_options);
 
 #ifdef CONFIG_XEN
 static void xenfv_machine_4_2_options(MachineClass *m)

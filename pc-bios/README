@@ -1,3 +1,5 @@
+Copyright (c) 2026 Natalia Portillo <claunia@claunia.com> (LEMU entries)
+
 - SeaBIOS (bios.bin) is the successor of pc bios.
   See http://www.seabios.org/ for more information.
 
@@ -107,3 +109,24 @@
   They are built form the SeaBIOS-hppa sources, which is a fork of SeaBIOS
   adapted for hppa.
   SeaBIOS-hppa is available at https://github.com/hdeller/seabios-hppa
+
+- ati-mac-*.rom are the PCI option ROMs of ATI's Macintosh graphics cards,
+  dumped from the cards: Open Firmware FCode images (PCI code type 1) with
+  ATI's Mac OS driver (ndrv). They are ATI's copyrighted firmware, shipped
+  so that mac99 can run them as a Power Mac does. Each goes with the model
+  of the radeon or ati-vga device of the same PCI ID:
+
+  ati-mac-rage128p.rom  1002:5046  Rage 128 Pro (Apple OEM, 1.36)  ati-vga
+  ati-mac-r100.rom      1002:5144  Radeon 7200 AGP (retail, 2.24)  radeon,model=r100
+  ati-mac-rv100.rom     1002:5159  Radeon 7000 (retail, 2.26)      radeon,model=rv100
+  ati-mac-rv200.rom     1002:5157  Radeon 7500 (Apple OEM, 2.22)   radeon,model=rv200
+  ati-mac-r200.rom      1002:514c  Radeon 8500 (retail, 2.27)      radeon,model=r200
+  ati-mac-rv250d.rom    1002:4966  Radeon 9000 Pro (retail, 1.36)  radeon,model=rv250d
+  ati-mac-rv280.rom     1002:5960  Radeon 9200 (retail, 2.01)      radeon,model=rv280
+  ati-mac-rv280b.rom    1002:5961  Radeon 9200 (Apple OEM, 1.01)   radeon,model=rv280b
+
+- openbios-ppc-mac99 is the firmware of mac99 with a G4 CPU: OpenBIOS from
+  roms/openbios with the patches in machines/mac99/firmware, which put the
+  AGP bus in the device tree and run the FCode of the ATI ROMs above (or
+  make Apple's ATY nodes for a card without one). Build it with
+  machines/mac99/firmware/build.sh.

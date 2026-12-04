@@ -1,6 +1,8 @@
 /*
  * HP zx6000 machine qtests
  *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -2942,8 +2944,8 @@ static void test_hp_zx6000_custom_vga_rom(void)
         g_file_set_contents(path, (const char *)rom, sizeof(rom), &error));
     g_assert_no_error(error);
     quoted = g_shell_quote(path);
-    options = g_strdup_printf("-nodefaults -vga ati "
-                              "-global ati-vga.romfile=%s",
+    options = g_strdup_printf("-nodefaults -vga radeon "
+                              "-global radeon.romfile=%s",
                               quoted);
     qts = zx6000_start_with_options("", options);
     qtest_memread(qts, ZX6000_RV100_ROM_BASE, actual, sizeof(actual));
@@ -2956,7 +2958,7 @@ static void test_hp_zx6000_custom_vga_rom(void)
 
     /* An explicit selection of the stock filename is also a user override. */
     qts = zx6000_start_with_options(
-        "", "-nodefaults -vga ati -global ati-vga.romfile=vgabios-ati.bin");
+        "", "-nodefaults -vga radeon -global radeon.romfile=vgabios-ati.bin");
     g_assert_cmpuint(qtest_readb(qts, ZX6000_RV100_ROM_BASE + 2), >,
                      ZX6000_INT10_ROM_SIZE / 512);
     qtest_system_reset(qts);
@@ -2995,7 +2997,7 @@ static void test_hp_zx6000_int10(void)
     g_autofree char *tmpdir = NULL;
     g_autofree char *ppm = NULL;
     g_autoptr(GError) error = NULL;
-    QTestState *qts = zx6000_start_with_options("", "-nodefaults -vga ati");
+    QTestState *qts = zx6000_start_with_options("", "-nodefaults -vga radeon");
 
     zx6000_assert_int10_rom(qts);
     zx6000_assert_int10_vbe(qts);
@@ -3084,7 +3086,7 @@ static void test_hp_zx6000_int10_vram(void)
         qts =
             qtest_initf("-machine %s,nvram=none,firmware=none -m 1G -S "
                         "-nodefaults -display none -serial none -monitor none "
-                        "-net none -vga ati -global ati-vga.vgamem_mb=%u",
+                        "-net none -vga radeon -global radeon.vgamem_mb=%u",
                         configurations[i].machine, configurations[i].memory_mb);
 
         for (unsigned reset = 0; reset < 2; reset++) {
@@ -3160,7 +3162,7 @@ static void test_hp_zx6000_graphics_options(void)
     g_assert_cmpuint(zx6000_count_unattached_children(qts, "usb-kbd"), ==, 1);
     qtest_quit(qts);
 
-    qts = zx6000_start_with_options("", "-nodefaults -vga ati");
+    qts = zx6000_start_with_options("", "-nodefaults -vga radeon");
     g_assert_cmphex(zx6000_config_readl(qts, 4, PCI_DEVFN(0, 0), 0), ==,
                     0x51591002U);
     g_assert_cmpuint(zx6000_count_unattached_children(qts, "usb-kbd"), ==, 0);

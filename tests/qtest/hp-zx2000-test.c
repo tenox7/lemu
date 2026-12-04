@@ -1,6 +1,8 @@
 /*
  * HP zx2000 machine qtests
  *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -428,7 +430,7 @@ static void test_hp_zx2000_int10(void)
     const uint64_t ax = zx2000_sparse_io_address(0x1e0);
     const uint64_t execute = zx2000_sparse_io_address(0x1ec);
     const uint64_t data = zx2000_sparse_io_address(0x1ee);
-    QTestState *qts = zx2000_start("-nodefaults -vga ati");
+    QTestState *qts = zx2000_start("-nodefaults -vga radeon");
     uint8_t response[256];
     unsigned int reset, word;
 
@@ -456,7 +458,7 @@ static void test_hp_zx2000_int10(void)
 static void test_hp_zx2000_pll_write(void)
 {
     const uint64_t mmio = ZX2000_RV100_MMIO_BASE;
-    QTestState *qts = zx2000_start("-nodefaults -vga ati");
+    QTestState *qts = zx2000_start("-nodefaults -vga radeon");
 
     for (unsigned swap = 0; swap < 2; swap++) {
         uint32_t index = PLL_DIV_SEL_MASK | PPLL_REF_DIV;

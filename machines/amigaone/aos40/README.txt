@@ -11,7 +11,7 @@ Start with the CD-ROM drive empty or with an AmigaOS CD in it: a CD without the 
 Network is QEMU user mode NAT. The interface eth0 (eth3com.device) gets its address by DHCP; ping 10.0.2.2 reaches the host side.
 Sound: AHI with via-ac97.audio, unit 0 set to VIA-AC97:HiFi 16 bit stereo. Prefs/AHI plays a test sound. Recording works too, e.g. copy AUDIO:B/16/C/2/F/22050/S/2 RAM:rec.raw records 2 seconds.
 The installer does not copy the AC97 driver: on a new install, copy Contrib/AHI/VIA-AC97/via-ac97.audio from the CD to DEVS:AHI/ and Contrib/AHI/VIA-AC97/VIA-AC97 to DEVS:AudioModes/, then choose the mode in Prefs/AHI.
-Graphics: ATIRadeon.chip; Warp3D through W3D_Radeon (GLQuake and Quake III Arena from Aminet run).
+Graphics: QEMU's radeon device as a Radeon 7000 (model=rv100), with ATIRadeon.chip. 2D works. Warp3D is W3D_Radeon, but GLQuake crashes in AmigaOS 4.0, a problem of the guest.
 Shut down: AmigaOS 4.0 has no power off, so close the window or type quit in the terminal when the disk is idle.
 AmigaOS 4.0 is not free software: see hyperion-entertainment.com for its license.
 macOS: if the binary is blocked, run xattr -cr . in this folder.

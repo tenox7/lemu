@@ -4,6 +4,8 @@
  * Technical references are listed in
  * docs/devel/device-emulation-provenance.rst.
  *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -15,7 +17,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/sysbus.h"
-#include "hw/display/ati_int.h"
+#include "hw/display/radeon.h"
 #include "hw/ia64/hp_ia64.h"
 #include "hw/ia64/hp_int10.h"
 #include "hw/ia64/ia64_iosapic.h"
@@ -1521,8 +1523,8 @@ static bool hp_rx2660_create_pci_devices(HPZX6000MachineState *s, Error **errp)
         g_autofree char *legacy_name =
             g_strdup_printf("%s.vga-legacy", s->profile->region_prefix);
 
-        if (!object_dynamic_cast(OBJECT(s->rv100), TYPE_ATI_VGA)) {
-            error_setg(errp, "%s supports ATI VGA or no VGA",
+        if (!object_dynamic_cast(OBJECT(s->rv100), TYPE_RADEON)) {
+            error_setg(errp, "%s supports -vga radeon or no VGA",
                        s->profile->machine_type);
             object_unref(OBJECT(s->rv100));
             s->rv100 = NULL;
@@ -1650,8 +1652,8 @@ static bool hp_zx_create_vga(HPZX6000MachineState *s, Error **errp)
         g_autofree char *legacy_name =
             g_strdup_printf("%s.vga-legacy", s->profile->region_prefix);
 
-        if (!object_dynamic_cast(OBJECT(s->rv100), TYPE_ATI_VGA)) {
-            error_setg(errp, "%s supports ATI VGA or no VGA",
+        if (!object_dynamic_cast(OBJECT(s->rv100), TYPE_RADEON)) {
+            error_setg(errp, "%s supports -vga radeon or no VGA",
                        s->profile->machine_type);
             object_unref(OBJECT(s->rv100));
             s->rv100 = NULL;
@@ -2999,7 +3001,7 @@ static void hp_zx6000_machine_class_init(ObjectClass *oc, const void *data)
     mc->default_cpu_type = IA64_CPU_TYPE_NAME("madison-1500");
     mc->default_ram_size = 2 * GiB;
     mc->default_ram_id = "hp-zx6000.ram";
-    mc->default_display = "ati";
+    mc->default_display = "radeon";
     mc->default_nic = "i82550";
     mc->default_machine_opts = "firmware=ia64-firmware.bin";
     mc->block_default_type = IF_SCSI;
@@ -3095,7 +3097,7 @@ static void hp_rx2660_machine_class_init(ObjectClass *oc, const void *data)
     mc->smp_props.prefer_sockets = true;
     mc->default_ram_size = 8 * GiB;
     mc->default_ram_id = "hp-rx2660.ram";
-    mc->default_display = "ati";
+    mc->default_display = "radeon";
     mc->default_nic = TYPE_BCM5704;
     mc->block_default_type = IF_SCSI;
     mc->block_default_cdrom_type = IF_SCSI;

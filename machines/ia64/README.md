@@ -1,5 +1,7 @@
 # Itanium (IA-64)
 
+<!-- Copyright (c) 2026 Natalia Portillo <claunia@claunia.com> -->
+
 `qemu-system-ia64` runs Itanium guests. The target, the machines and the
 EFI firmware come from github.com/syunnPC/qemu-system-ia64.
 
@@ -18,10 +20,14 @@ Each folder has a `run.sh` for a ready-to-run disk next to it.
   `nvram=`, the boot options an installed system adds are lost when QEMU
   exits.
 - With `-vga none`, the HP-UX and OpenVMS consoles are on the serial port.
+- The rx2660's graphics is `-vga radeon` (the default): the `radeon`
+  device, which the machine makes an ES1000 (`model=es1000`, 1002:515e).
+  The rx2660 takes no other card; `-vga none` leaves it out.
 - HP-UX with CDE: the console is on the ES1000 (the kernel's ITE) until X
-  starts. X needs a USB mouse, not the tablet:
+  starts. CDE runs with the right colours, 2D acceleration and the
+  hardware cursor. X needs a USB mouse, not the tablet:
   `-use-usb-mouse-instead-of-tablet`, and the `UsbBootMouse` kernel module.
-  Add `-vga ati -global ati-vga.guest_hwcursor=true`: QEMU then draws the
+  Add `-vga radeon -global radeon.guest_hwcursor=true`: QEMU then draws the
   pointer, and it does not jump. The `-global` alone turns the card off.
   For a login on the serial port too, add to `/etc/inittab`:
   `ser0:234:respawn:/usr/sbin/getty -h tty2p0 console`.

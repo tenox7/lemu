@@ -1,5 +1,7 @@
 # 64-bit HP-UX 11i v1 and v2 on the HP C3700
 
+<!-- Copyright (c) 2026 Natalia Portillo <claunia@claunia.com> -->
+
 **TL;DR** `-M C3700` runs 64-bit HP-UX 11i v1 (B.11.11) and 11i v2 (B.11.23) on one
 PA-8700 CPU. Both install from their CDs, boot from disk to the console login, and run
 Java and CDE on an emulated HP VISUALIZE-EG PCI card. Nine QEMU changes and eight firmware
@@ -166,12 +168,12 @@ The 11.31 PA X server has no Artist driver. It has the XFree86 4.2 radeon driver
 gvid driver takes a Radeon 7500. Add the card (the console stays on the serial port):
 
 ```
-  -device ati-vga,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true \
+  -device radeon,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true \
   -serial mon:stdio
 ```
 
-- `model=rv200` is 1002:5157, emulated as the RV100. gvid maps 64 MB from every memory BAR
-  of this card, so the aperture is 64 MB too.
+- `model=rv200` is 1002:5157 on the `radeon` device (`ati-vga` is the Rage 128 only). gvid
+  maps 64 MB from every memory BAR of this card, so the aperture is 64 MB too.
 - `guest_hwcursor=true`: QEMU draws the mouse pointer into the screen. Without it, SDL and
   cocoa show a host cursor and move the host pointer to where X put its pointer. X doubles
   fast moves, so the pointer jumps. The AIX ES1000 VMs use it for the same reason.
@@ -201,7 +203,7 @@ The 11.31 kit (`machines/hppa/hpux11v3/run.sh`) starts this way; `CONSOLE=serial
 console and the plain `vgabios-ati.bin`.
 
 ```
-  -device ati-vga,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true,romfile=hppa-sti-radeon.rom \
+  -device radeon,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true,romfile=hppa-sti-radeon.rom \
   -fw_cfg opt/console,string=graphics -serial mon:stdio
 ```
 

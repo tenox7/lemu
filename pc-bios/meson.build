@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+
 roms = []
 if unpack_edk2_blobs
   fds = [
@@ -27,6 +29,7 @@ blobs = [
   'ast27x0_bootrom.bin',
   'bios.bin',
   'bios-256k.bin',
+  'bios-i440bx.bin',
   'bios-microvm.bin',
   'qboot.rom',
   'vgabios.bin',
@@ -41,6 +44,7 @@ blobs = [
   'openbios-sparc32',
   'openbios-sparc64',
   'openbios-ppc',
+  'openbios-ppc-mac99',
   'QEMU,tcx.bin',
   'QEMU,cgthree.bin',
   'pxe-e1000.rom',
@@ -77,6 +81,14 @@ blobs = [
   'hppa-firmware64.img',
   'hppa-sti-artist.rom',
   'hppa-sti-radeon.rom',
+  'ati-mac-rage128p.rom',
+  'ati-mac-r100.rom',
+  'ati-mac-rv100.rom',
+  'ati-mac-rv200.rom',
+  'ati-mac-r200.rom',
+  'ati-mac-rv250d.rom',
+  'ati-mac-rv280.rom',
+  'ati-mac-rv280b.rom',
   'ia64-firmware.bin',
   'hexagon_booter_qcs6490_cdsp',
   'hexagon_loadlinux_qcs6490_cdsp',

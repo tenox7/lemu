@@ -1,5 +1,7 @@
 # IBM pSeries (sPAPR)
 
+<!-- Copyright (c) 2026 Natalia Portillo <claunia@claunia.com> -->
+
 `-M pseries` runs AIX 5.3, 6.1, 7.1, 7.2 and 7.3 as a logical partition
 under TCG. Each system with a ready-to-run tarball has a folder here with
 its `run.sh`, `run.cmd` and `README.txt`: `aix53`, `aix61`, `aix71`,
@@ -7,6 +9,17 @@ its `run.sh`, `run.cmd` and `README.txt`: `aix53`, `aix61`, `aix71`,
 
 AIX 5.3 needs device-tree fixes that `aix53/run.sh` gives SLOF as nvramrc
 Forth, and it runs CDE on an ATI ES1000 with a USB keyboard and mouse.
+
+The ES1000 is the `radeon` device with `model=es1000` (1002:515e; AIX's
+driver takes the ES1000 only by ATI's board ID, which this model has):
+
+    -vga none -device radeon,model=es1000,romfile=,addr=0,guest_hwcursor=true
+
+`romfile=` is empty, as SLOF runs no VGA BIOS; nvramrc's `aixrc3` and
+`aixrc4` give the firmware a console on the card instead.
+`guest_hwcursor=true` makes QEMU draw the pointer into the screen, so it
+does not jump. AIX 5.3, 6.1 and 7.1 run CDE on it. The AIX 7.2 and 7.3
+kits have no graphics card (`-vga none`).
 
 AIX 6.1 (6100-09) runs with the same fixes and needs no others. `aix61/run.sh`
 has no serial console: the AIX console is the screen, and the terminal holds

@@ -2,6 +2,7 @@
  * QEMU i440FX North Bridge Emulation
  *
  * Copyright (c) 2006 Fabrice Bellard
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * This work is licensed under the terms of the GNU GPL, version 2 or later.
  * See the COPYING file in the top-level directory.
@@ -33,5 +34,14 @@ struct PCII440FXState {
 };
 
 #define TYPE_IGD_PASSTHROUGH_I440FX_PCI_DEVICE "igd-passthrough-i440FX"
+
+/*
+ * The 82443BX: an i440FX with an AGP port. The host bridge (00:00.0) has
+ * the AGP aperture and its GART; the PCI-to-AGP bridge (00:01.0) has the
+ * AGP slot on its secondary bus.
+ */
+#define TYPE_I440BX_PCI_DEVICE "i440BX"
+#define TYPE_I440BX_AGP_BRIDGE "i440BX-agp"
+#define I440BX_AGP_BUS "agp.0"
 
 #endif

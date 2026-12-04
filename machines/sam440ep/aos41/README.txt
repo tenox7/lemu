@@ -8,7 +8,7 @@ The terminal holds the QEMU monitor. quit there stops QEMU at once.
 CD-ROM: in the monitor, change cd0 file.iso.
 Network is QEMU user mode NAT. The interface EMAC0 (ppc440ep_eth.device, the 440EP's first EMAC) gets its address by DHCP; ping 10.0.2.2 reaches the host side. U-Boot saves the MAC addresses in its environment at each start, where AmigaOS reads them. A 3Com 3C905C instead: add -nic user,model=3c905c and use SYS:Storage/NetInterfaces/ETH3COM.
 Sound: AHI with cs4281.audio, unit 0 set to the CS4281 HiFi 16 bit stereo mode. Prefs/AHI plays a test sound.
-Graphics: ATIRadeon.chip, with the AmigaOS 4.1 compositing; Warp3D through W3D_R200.
+Graphics: QEMU's radeon device as the board's Radeon Mobility M9 (model=rv250), with ATIRadeon.chip and the AmigaOS 4.1 compositing; Warp3D through W3D_R200 (GLQuake and Quake III Arena run).
 The disk writes are slow: the file system flushes the disk after almost every write, so copying many files (an install) takes a long time.
 Shut down: close the window or type quit in the terminal when the disk is idle.
 AmigaOS 4.1 is not free software: see hyperion-entertainment.com for its license.

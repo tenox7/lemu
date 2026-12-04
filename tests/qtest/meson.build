@@ -44,7 +44,7 @@ endif
 
 qtests_pci = \
   (config_all_devices.has_key('CONFIG_VGA') ? ['display-vga-test'] : []) +                  \
-  (config_all_devices.has_key('CONFIG_ATI_VGA') ? ['radeon-3d-test', 'radeon-cursor-test', 'radeon-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_RADEON') ? ['radeon-3d-test', 'radeon-cursor-test', 'radeon-replay-test', 'radeon-test'] : []) + \
   (config_all_devices.has_key('CONFIG_CS4281') ? ['cs4281-test'] : []) +                   \
   (config_all_devices.has_key('CONFIG_IVSHMEM_DEVICE') ? ['ivshmem-test'] : [])
 
@@ -73,7 +73,7 @@ qtests_i386 = \
   (config_all_devices.has_key('CONFIG_Q35') ? ['dump-test'] : []) +                         \
   (igvm.found() and
    config_all_devices.has_key('CONFIG_FW_CFG_DMA') ? ['launchupdate-test'] : []) +          \
-  (config_all_devices.has_key('CONFIG_I440FX') ? ['i440fx-test'] : []) +                    \
+  (config_all_devices.has_key('CONFIG_I440FX') ? ['i440fx-test', 'i440bx-test'] : []) +    \
   (config_all_devices.has_key('CONFIG_I440FX') ? ['ide-test'] : []) +                       \
   (config_all_devices.has_key('CONFIG_I440FX') ? ['numa-test'] : []) +                      \
   (config_all_devices.has_key('CONFIG_I440FX') ? ['test-x86-cpuid-compat'] : []) +          \
@@ -248,6 +248,8 @@ qtests_ppc = \
   (config_all_devices.has_key('CONFIG_SAM440EP') or                                          \
    config_all_devices.has_key('CONFIG_SAM460EX') ? ['ppc4xx-emac-test'] : []) +              \
   (config_all_devices.has_key('CONFIG_PEGASOS') ? ['mv643xx-eth-test'] : []) +              \
+  (config_all_devices.has_key('CONFIG_MAC_NEWWORLD') and                                     \
+   config_all_devices.has_key('CONFIG_ATI_VGA') ? ['mac99-agp-test'] : []) +                \
   ['boot-order-test']
 
 qtests_ppc64 = \

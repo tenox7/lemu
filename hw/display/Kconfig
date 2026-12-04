@@ -153,6 +153,21 @@ config ATI_VGA
     select VGA
     select BITBANG_I2C
     select DDC
+    select ATI_DBG
+
+# the R100 and R200 generations; ATI_VGA is the Rage 128 and older
+config RADEON
+    bool
+    default y if PCI_DEVICES
+    depends on PCI
+    select VGA
+    select BITBANG_I2C
+    select DDC
+    select ATI_DBG
+
+# the register names that ati-vga and radeon share
+config ATI_DBG
+    bool
 
 config S3_VGA
     bool

@@ -3,8 +3,8 @@
 <!-- Copyright (c) 2026 Natalia Portillo <claunia@claunia.com> -->
 
 **TL;DR** `aos40/run.sh` boots AmigaOS 4.0 on `-M amigaone` from a U-Boot
-built from source. Graphics (Radeon 7000), network (3Com 3C920) and sound
-(VIA AC97, playback and recording) work.
+built from source. Graphics (`radeon,model=rv100`, a Radeon 7000, 2D),
+network (3Com 3C920) and sound (VIA AC97, playback and recording) work.
 
 ## Kit
 
@@ -81,10 +81,16 @@ Things that were wrong and are fixed in the patch:
 
 ## AmigaOS notes
 
-- Warp3D works: GLQuake and Quake III Arena (both from Aminet) run. Give
-  the Radeon 64 MB as `run.sh` does. With the 16 MB default,
-  `W3D_Radeon` moves textures in and out of video memory every frame and
-  some come out as noise.
+- The card is the `radeon` device as a Radeon 7000 (`model=rv100`,
+  1002:5159), the only model tried with AmigaOS 4.0 here:
+
+      -vga none -device radeon,model=rv100,vgamem_mb=64,romfile=fw/vgabios-ati.bin
+
+  U-Boot runs `fw/vgabios-ati.bin` in its x86 emulator for its console.
+- 2D works. GLQuake crashes in AmigaOS 4.0: this is a problem on the
+  guest's side, not in `radeon`. Give the Radeon 64 MB as `run.sh` does.
+  With the 16 MB default, `W3D_Radeon` moves textures in and out of video
+  memory every frame and some come out as noise.
 - GLQuake needs `AmigaInput.library`, which the 4.0 CD lacks; copy it
   from the 4.1 CD to `LIBS:`. Without it, 4.0's `lowlevel.library`
   crashes when the game starts.

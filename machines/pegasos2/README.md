@@ -5,8 +5,8 @@
 **TL;DR** `morphos/run.sh` boots MorphOS 3.21 on `-M pegasos2` through
 QEMU's Virtual Open Firmware; `aos41feu1/run.sh` boots AmigaOS 4.1 Final
 Edition Update 1 through bPlan's SmartFirmware in the board's flash. Graphics
-(Radeon 9250 in the AGP slot, 2D, 3D with transform and lighting, and
-command processor), network (the on-board VIA Rhine-II, and the MV64361's
+(`radeon,model=rv280`, a Radeon 9250 in the AGP slot: 2D, 3D with transform
+and lighting, and command processor), network (the on-board VIA Rhine-II, and the MV64361's
 Gigabit Ethernet port under MorphOS) and sound (VIA AC97) work.
 
 ## Kit
@@ -81,7 +81,7 @@ The MV64361 has two PCI units. NetBSD (`sys/arch/ofppc/pci/gt_mainbus.c`)
 calls unit 0 the AGP bus: it holds the AGP slot, at 66 MHz
 (`/pci@c0000000`). Unit 1 is the PCI bus with the VT8231, the Rhine and
 the PCI slots (`/pci@80000000`). The chip has no AGP port or GART, so the
-AGP card runs as a PCI one there.
+AGP card runs as a PCI one there: `radeon`'s `agp=auto` leaves AGP off.
 
 The board has both network ports, and both can be used at once:
 
@@ -91,6 +91,25 @@ The Gigabit port's interrupt goes to PCI INTA, so IRQ 9 of the VT8231,
 whatever the MV64361's own interrupt masks say: neither the firmware nor
 the guests set those for it. Linux takes the port on IRQ 9 too
 (`arch/powerpc/platforms/chrp/pegasos_eth.c`).
+
+## Graphics
+
+The card is the `radeon` device. Both `run.sh` and `run.cmd` take
+`MODEL=` for its model, `rv280` (Radeon 9250) by default:
+
+    MODEL=rv100 ./run.sh
+
+(on Windows: `set MODEL=rv100`, then `run.cmd`). The full line is
+
+    -vga none -device radeon,model=rv280,vgamem_mb=64,romfile=,bus=pci.0
+
+`romfile=` is empty: neither VOF nor SmartFirmware runs a VGA BIOS.
+`-device radeon,model=help` lists the other models.
+
+| Model | Card | AmigaOS 4.1 FE | MorphOS 3.21 |
+|---|---|---|---|
+| `rv280` (default) | Radeon 9250, 1002:5960, an R200 | 2D, compositing, Warp3D: GLQuake and Quake III run | 2D and TinyGL 3D: the 3D blankers run through the R200's TCL |
+| `rv100` | Radeon 7000, 1002:5159, an R100 | 2D and Warp3D: GLQuake and Quake III run | 2D only: TinyGL has no R100 driver, so the 3D blankers are greyed out |
 
 ## MorphOS notes
 
@@ -143,7 +162,7 @@ the guests set those for it. Linux takes the port on IRQ 9 too
   each window. `radeon` reorders the video memory to follow, but the
   screen only into the swap of its pixels' width: following the 32 bit
   screen into no swap turned its red and blue around for a moment now and
-  then (see `hw/display/ati.c`).
+  then (see `hw/display/radeon.c`).
 - The clock: `battclock.resource` 53.1 of the Final Edition looks for the
   clock chip in the VIA 686 (1106:0686) or the ATI SB600 (1002:438d) only,
   never in the Pegasos II's VT8231 (1106:8231), so the date starts at 1978,

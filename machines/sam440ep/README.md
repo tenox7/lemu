@@ -93,6 +93,10 @@ the boot EEPROM and saves the environment when they are not set.
 - The Radeon driver writes its CP packets to the CSQ PIO aperture in the
   chip's byte order, so `radeon` does not byte-swap that aperture even
   when the register aperture is big-endian.
+- The board puts the card in itself: the `radeon` device as the Mobility
+  M9 (`model=rv250`, 1002:4c66, 64 MB), at 0c. The model is fixed; a
+  `-global radeon.model=` does not change it. `run.sh` only gives it its
+  VGA BIOS, with `-global radeon.romfile=fw/vgabios-ati.bin`.
 - On the M9, AmigaOS draws the AmiDock, the pop-up menus and the
   compositing of windows with the R200 3D engine: two textures, the
   register combiners and blending. It writes the texture and stage enables

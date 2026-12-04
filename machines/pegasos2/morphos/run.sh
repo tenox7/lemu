@@ -18,12 +18,14 @@ export SDL_MOUSE_FOCUS_CLICKTHROUGH=1
 # builds the device tree and starts boot.img, MorphOS's boot image, which
 # mounts the disk and boots MorphOS from it. The Radeon needs no VGA BIOS.
 # The CD-ROM drive is empty: change cd0 file.iso in the monitor.
+# MODEL= picks the radeon model: rv280 (Radeon 9250) by default, rv100 for
+# a Radeon 7000 (2D only: TinyGL has no R100 driver).
 # The terminal holds the QEMU monitor.
 exec "$q" \
  -name "MorphOS 3.21 G4 PEGASOS2" \
  -M pegasos2 -m 1024 \
  -kernel boot.img \
- -vga none -device radeon,model=rv280,vgamem_mb=64,romfile=,bus=pci.0 \
+ -vga none -device radeon,model=${MODEL:-rv280},vgamem_mb=64,romfile=,bus=pci.0 \
  -drive file=morphos.qcow2,if=ide,index=0,format=qcow2 \
  -drive if=ide,index=2,media=cdrom,id=cd0 \
  -nic user,model=via-rhine \

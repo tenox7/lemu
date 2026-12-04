@@ -3,6 +3,7 @@
  * 2D engine functions
  *
  * Copyright (c) 2019 BALATON Zoltan
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * This work is licensed under the GNU GPL license version 2 or later.
  */
@@ -24,10 +25,7 @@ static int ati_bpp_from_datatype(const ATIVGAState *s)
     case 4:
         return 16;
     case 5:
-        if (s->dev_id == PCI_DEVICE_ID_ATI_RAGE128_PF) {
-            return 24;
-        }
-        break;
+        return 24;
     case 6:
         return 32;
     default:
@@ -50,11 +48,7 @@ static int ati_coord_14(uint32_t value)
 
 static int ati_scissor_coord(const ATIVGAState *s, uint16_t value)
 {
-    if (s->dev_id == PCI_DEVICE_ID_ATI_RAGE128_PF) {
-        return ati_coord_14(value);
-    }
-
-    return value & BIT(15) ? -(value & 0x3fff) : value & 0x3fff;
+    return ati_coord_14(value);
 }
 
 static int ati_div_floor(int value, int divisor)
@@ -94,7 +88,6 @@ typedef struct {
     bool mono_lsb_first;
     bool write_mask_active;
     bool color_compare_active;
-    bool rage128;
     uint8_t brush_type;
     uint8_t brush_x;
     uint8_t brush_y;
@@ -208,7 +201,6 @@ static void ati_2d_mark_direct_dirty(const ATI2DCtx *ctx,
 
 static void setup_2d_blt_ctx(ATIVGAState *s, ATI2DCtx *ctx)
 {
-    bool rage128 = s->dev_id == PCI_DEVICE_ID_ATI_RAGE128_PF;
     int sc_left = ati_scissor_coord(s, s->regs.sc_left);
     int sc_right = ati_scissor_coord(s, s->regs.sc_right);
     int sc_top = ati_scissor_coord(s, s->regs.sc_top);
@@ -245,12 +237,7 @@ static void setup_2d_blt_ctx(ATIVGAState *s, ATI2DCtx *ctx)
     }
     }
     ctx->host_data_active = s->host_data.active;
-    /*
-     * X.Org xf86-video-ati 6.14.6 leaves XDIR unchanged in radeon_accelfuncs.c
-     * scanline uploads; model Radeon host-data rows as advancing in positive X.
-     */
-    ctx->left_to_right = (s->regs.dp_cntl & DST_X_LEFT_TO_RIGHT) ||
-                        (ctx->host_data_active && !rage128);
+    ctx->left_to_right = s->regs.dp_cntl & DST_X_LEFT_TO_RIGHT;
     ctx->top_to_bottom = s->regs.dp_cntl & DST_Y_TOP_TO_BOTTOM;
     ctx->need_swap = (HOST_BIG_ENDIAN != s->vga.big_endian_fb);
     ctx->brush_type = (s->regs.dp_datatype & DP_BRUSH_DATATYPE) >> 8;
@@ -263,8 +250,8 @@ static void setup_2d_blt_ctx(ATIVGAState *s, ATI2DCtx *ctx)
         ati_pixel_mask(ctx->bpp);
     ctx->frgd_clr = s->regs.dp_brush_frgd_clr;
     ctx->bkgd_clr = s->regs.dp_brush_bkgd_clr;
-    ctx->brush_x = s->regs.brush_y_x & (rage128 ? 31 : 7);
-    ctx->brush_y = (s->regs.brush_y_x >> 8) & (rage128 ? 31 : 7);
+    ctx->brush_x = s->regs.brush_y_x & 31;
+    ctx->brush_y = (s->regs.brush_y_x >> 8) & 31;
     ctx->brush_data = s->regs.brush_data;
     ctx->prepared_brush = NULL;
     ctx->src_frgd_clr = s->regs.dp_src_frgd_clr;
@@ -272,14 +259,13 @@ static void setup_2d_blt_ctx(ATIVGAState *s, ATI2DCtx *ctx)
     ctx->src_source = s->regs.dp_mix & DP_SRC_SOURCE;
     ctx->source_clip_active = ctx->src_source == DP_SRC_RECT;
     ctx->source_clip_right =
-        ati_scissor_coord(s, s->regs.src_sc_right) + rage128;
+        ati_scissor_coord(s, s->regs.src_sc_right) + 1;
     ctx->source_clip_bottom =
-        ati_scissor_coord(s, s->regs.src_sc_bottom) + rage128;
+        ati_scissor_coord(s, s->regs.src_sc_bottom) + 1;
     ctx->clr_cmp_cntl = s->regs.clr_cmp_cntl;
     ctx->clr_cmp_clr_src = s->regs.clr_cmp_clr_src;
     ctx->clr_cmp_clr_dst = s->regs.clr_cmp_clr_dst;
     ctx->clr_cmp_mask = s->regs.clr_cmp_mask;
-    ctx->rage128 = rage128;
     switch ((ctx->clr_cmp_cntl & CLR_CMP_ENABLE_MASK) >>
             CLR_CMP_ENABLE_SHIFT) {
     case CLR_CMP_ENABLE_DST:
@@ -303,15 +289,15 @@ static void setup_2d_blt_ctx(ATIVGAState *s, ATI2DCtx *ctx)
     ctx->dst_tile = s->regs.dst_tile;
     ctx->src_tile = s->regs.src_tile;
 
-    if (rage128 && ctx->bpp == 24) {
+    if (ctx->bpp == 24) {
         /* Rage128 packed-24 scissor X is expressed in byte coordinates. */
         sc_left = ati_div_ceil(sc_left, 3);
         sc_right = ati_div_floor(sc_right, 3);
     }
-    /* Rage128 right/bottom edges are inclusive; Radeon edges are exclusive. */
+    /* Rage128 right/bottom edges are inclusive. */
     qemu_rect_init(&ctx->scissor, sc_left, sc_top,
-                   ati_scissor_extent(sc_left, sc_right, rage128),
-                   ati_scissor_extent(sc_top, sc_bottom, rage128));
+                   ati_scissor_extent(sc_left, sc_right, true),
+                   ati_scissor_extent(sc_top, sc_bottom, true));
 
     ctx->dst.width = s->regs.dst_width;
     ctx->dst.height = s->regs.dst_height;
@@ -319,28 +305,22 @@ static void setup_2d_blt_ctx(ATIVGAState *s, ATI2DCtx *ctx)
                  dst_x : dst_x + 1 - ctx->dst.width);
     ctx->dst.y = (ctx->top_to_bottom ?
                  dst_y : dst_y + 1 - ctx->dst.height);
-    stride = s->regs.dst_pitch;
-    if (rage128) {
-        stride *= ctx->bpp == 24 ? 8 : ctx->bpp;
-    }
+    stride = (uint64_t)s->regs.dst_pitch * (ctx->bpp == 24 ? 8 : ctx->bpp);
     ctx->dst_stride = stride <= INT_MAX ? stride : 0;
-    ctx->dst_bits = rage128 && s->regs.dst_offset <= s->vga.vram_size ?
+    ctx->dst_bits = s->regs.dst_offset <= s->vga.vram_size ?
                     s->vga.vram_ptr + s->regs.dst_offset : NULL;
-    ctx->dst_vram_offset = rage128 ? s->regs.dst_offset : 0;
+    ctx->dst_vram_offset = s->regs.dst_offset;
 
     ctx->src.x = (ctx->left_to_right ?
                  src_x : src_x + 1 - ctx->dst.width);
     ctx->src.y = (ctx->top_to_bottom ?
                  src_y : src_y + 1 - ctx->dst.height);
     ctx->src_offset = s->regs.src_offset;
-    stride = s->regs.src_pitch;
-    if (rage128) {
-        stride *= ctx->bpp == 24 ? 8 : ctx->bpp;
-    }
+    stride = (uint64_t)s->regs.src_pitch * (ctx->bpp == 24 ? 8 : ctx->bpp);
     ctx->src_stride = stride <= INT_MAX ? stride : 0;
-    ctx->src_bits = rage128 && s->regs.src_offset <= s->vga.vram_size ?
+    ctx->src_bits = s->regs.src_offset <= s->vga.vram_size ?
                     s->vga.vram_ptr + s->regs.src_offset : NULL;
-    ctx->src_vram_offset = rage128 ? s->regs.src_offset : 0;
+    ctx->src_vram_offset = s->regs.src_offset;
     DPRINTF("%d %d %d, %d %d %d, (%d,%d) -> (%d,%d) %dx%d %c %c\n",
             s->regs.src_offset, s->regs.dst_offset, s->regs.default_offset,
             ctx->src_stride, ctx->dst_stride, s->regs.default_pitch,
@@ -388,9 +368,7 @@ static bool ati_2d_prepare_surface(ATIVGAState *s, const ATI2DCtx *ctx,
                                    bool is_write, uint8_t **bits,
                                    uint64_t *vram_offset)
 {
-    uint64_t bypp = ctx->bpp / 8;
     uint64_t end;
-    unsigned int y;
 
     *bits = NULL;
     *vram_offset = 0;
@@ -398,66 +376,18 @@ static bool ati_2d_prepare_surface(ATIVGAState *s, const ATI2DCtx *ctx,
         return false;
     }
     if (tile) {
-        if (ctx->rage128) {
-            qemu_log_mask(LOG_UNIMP,
-                          "ATI Rage128 tiled %s is not implemented\n", name);
-            return false;
-        }
-        if ((uint64_t)rect->width * rect->height > ATI_2D_MAX_PIXELS) {
-            return false;
-        }
-        for (unsigned int row = 0; row < rect->height; row++) {
-            for (unsigned int col = 0; col < rect->width * bypp; ) {
-                uint64_t offset, physical;
-                uint32_t xbyte = rect->x * bypp + col;
-                unsigned int count = MIN(rect->width * bypp - col,
-                                         16 - (xbyte & 15));
-
-                if (!ati_2d_tile_offset(s, address, stride, bypp, tile, xbyte,
-                                        rect->y + row, &offset) ||
-                    !ati_r100_gpu_vram_offset(s, address + offset, count,
-                                              &physical)) {
-                    return false;
-                }
-                col += count;
-            }
-        }
-        return true;
-    }
-    if (!ctx->rage128 && end > UINT64_C(1) + UINT32_MAX - address) {
-        qemu_log_mask(LOG_GUEST_ERROR,
-                      "ATI 2D %s rectangle exceeds GPU address space\n",
-                      name);
+        qemu_log_mask(LOG_UNIMP,
+                      "ATI Rage128 tiled %s is not implemented\n", name);
         return false;
     }
-    if (ctx->rage128) {
-        if (address > ctx->vga->vram_size ||
-            end > ctx->vga->vram_size - address) {
-            qemu_log_mask(LOG_GUEST_ERROR,
-                          "ATI 2D %s rectangle is outside VRAM\n", name);
-            return false;
-        }
-        *vram_offset = address;
-        *bits = ctx->vga->vram_ptr + address;
-        return true;
+    if (address > ctx->vga->vram_size ||
+        end > ctx->vga->vram_size - address) {
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "ATI 2D %s rectangle is outside VRAM\n", name);
+        return false;
     }
-    if (ati_r100_gpu_vram_offset(s, address, end, vram_offset)) {
-        *bits = ctx->vga->vram_ptr + *vram_offset;
-        return true;
-    }
-
-    for (y = 0; y < rect->height; y++) {
-        uint64_t row = address + (uint64_t)(rect->y + y) * stride +
-                       (uint64_t)rect->x * bypp;
-        uint64_t row_bytes = (uint64_t)rect->width * bypp;
-
-        if (!ati_r100_gpu_access_valid(s, row, row_bytes, is_write)) {
-            qemu_log_mask(LOG_GUEST_ERROR,
-                          "ATI 2D %s rectangle is outside GPU memory\n",
-                          name);
-            return false;
-        }
-    }
+    *vram_offset = address;
+    *bits = ctx->vga->vram_ptr + address;
     return true;
 }
 
@@ -706,16 +636,15 @@ static bool ati_color_compare_source(const ATI2DCtx *ctx, uint32_t *source)
     unsigned int function = ctx->clr_cmp_cntl & CLR_CMP_FN_SRC_MASK;
     bool equal = ((*source ^ ctx->clr_cmp_clr_src) & mask) == 0;
 
-    /* Radeon reverses the source comparator output relative to Rage128. */
     switch (function) {
     case CLR_CMP_FALSE:
         return true;
     case CLR_CMP_TRUE:
         return false;
     case CLR_CMP_EQUAL:
-        return ctx->rage128 ? equal : !equal;
+        return equal;
     case CLR_CMP_NOT_EQUAL:
-        return ctx->rage128 ? !equal : equal;
+        return !equal;
     case CLR_CMP_EQUAL_FLIP:
         if (equal) {
             *source ^= ctx->src_frgd_clr;
@@ -1180,68 +1109,21 @@ static bool ati_2d_do_blt_direct(const ATI2DCtx *ctx, QemuRect vis_src,
     return true;
 }
 
-static bool ati_2d_tiled_access(ATIVGAState *s, const ATI2DCtx *ctx,
-                                 bool source, int x, int y, uint8_t *buffer,
-                                 uint64_t length, bool write)
-{
-    uint32_t address = source ? ctx->src_offset : ctx->dst_offset;
-    unsigned int stride = source ? ctx->src_stride : ctx->dst_stride;
-    unsigned int tile = source ? ctx->src_tile : ctx->dst_tile;
-    uint32_t xbyte = x * (ctx->bpp / 8);
-    VGADirtyRange dirty = { 0 };
-    bool success = false;
-
-    for (uint64_t done = 0; done < length; ) {
-        uint64_t offset, physical;
-        unsigned int count = MIN(length - done, 16 - ((xbyte + done) & 15));
-
-        if (!ati_2d_tile_offset(s, address, stride, ctx->bpp / 8, tile,
-                                xbyte + done, y, &offset)) {
-            goto out;
-        }
-        if (ctx->rage128) {
-            physical = address + offset;
-            if (physical > s->vga.vram_size ||
-                count > s->vga.vram_size - physical) {
-                goto out;
-            }
-        } else if (!ati_r100_gpu_vram_offset(s, address + offset, count,
-                                              &physical)) {
-            goto out;
-        }
-        if (write) {
-            memcpy(s->vga.vram_ptr + physical, buffer + done, count);
-            vga_dirty_range_add(&s->vga, &dirty, physical, count);
-        } else {
-            memcpy(buffer + done, s->vga.vram_ptr + physical, count);
-        }
-        done += count;
-    }
-    success = true;
-out:
-    vga_dirty_range_flush(&s->vga, &dirty);
-    return success;
-}
-
 static bool ati_2d_surface_read(ATIVGAState *s, const ATI2DCtx *ctx,
                                 bool source, int x, int y,
                                 uint8_t *buf, uint64_t length)
 {
     const uint8_t *bits = source ? ctx->src_bits : ctx->dst_bits;
-    uint32_t address = source ? ctx->src_offset : ctx->dst_offset;
     int stride = source ? ctx->src_stride : ctx->dst_stride;
     uint64_t offset = (uint64_t)y * stride +
                       (uint64_t)x * (ctx->bpp / 8);
 
-    if ((source ? ctx->src_tile : ctx->dst_tile) &&
-        !(source && ctx->host_data_active)) {
-        return ati_2d_tiled_access(s, ctx, source, x, y, buf, length, false);
+    if (!bits || ((source ? ctx->src_tile : ctx->dst_tile) &&
+                  !(source && ctx->host_data_active))) {
+        return false;
     }
-    if (bits) {
-        memcpy(buf, bits + offset, length);
-        return true;
-    }
-    return ati_r100_gpu_read(s, (uint64_t)address + offset, buf, length);
+    memcpy(buf, bits + offset, length);
+    return true;
 }
 
 static bool ati_2d_surface_write(ATIVGAState *s, const ATI2DCtx *ctx,
@@ -1251,299 +1133,13 @@ static bool ati_2d_surface_write(ATIVGAState *s, const ATI2DCtx *ctx,
     uint64_t offset = (uint64_t)y * ctx->dst_stride +
                       (uint64_t)x * (ctx->bpp / 8);
 
-    if (ctx->dst_tile) {
-        return ati_2d_tiled_access(s, ctx, false, x, y, (uint8_t *)buf,
-                                   length, true);
+    if (ctx->dst_tile || !ctx->dst_bits) {
+        return false;
     }
-    if (ctx->dst_bits) {
-        memcpy(ctx->dst_bits + offset, buf, length);
-        memory_region_set_dirty(&ctx->vga->vram,
-                                ctx->dst_vram_offset + offset, length);
-        return true;
-    }
-    return ati_r100_gpu_write(s, (uint64_t)ctx->dst_offset + offset,
-                              buf, length, true);
-}
-
-static bool ati_2d_staged_row_overlap(ATIVGAState *s, const ATI2DCtx *ctx,
-                                      const QemuRect *vis_src,
-                                      const QemuRect *vis_dst,
-                                      unsigned int y, uint64_t row_bytes,
-                                      bool *overlap)
-{
-    uint64_t bypp = ctx->bpp / 8;
-    uint64_t src = ctx->src_offset +
-                   (uint64_t)(vis_src->y + y) * ctx->src_stride +
-                   (uint64_t)vis_src->x * bypp;
-    uint64_t dst = ctx->dst_offset +
-                   (uint64_t)(vis_dst->y + y) * ctx->dst_stride +
-                   (uint64_t)vis_dst->x * bypp;
-
-    return ati_r100_gpu_ranges_overlap(s, src, row_bytes, dst, row_bytes,
-                                        overlap);
-}
-
-static bool ati_2d_do_blt_staged_overlap(ATIVGAState *s,
-                                         const ATI2DCtx *ctx,
-                                         const QemuRect *vis_src,
-                                         const QemuRect *vis_dst,
-                                         unsigned int y,
-                                         bool preserve_destination)
-{
-    unsigned int bypp = ctx->bpp / 8;
-    uint8_t rop = ctx->rop3 >> 16;
-    bool generic = ati_2d_uses_generic_rop(ctx);
-    bool pattern_needed = ((rop ^ (rop >> 4)) & 0x0f) != 0;
-    bool destination_needed = ati_2d_destination_needed(ctx);
-
-    for (unsigned int xi = 0; xi < vis_dst->width; xi++) {
-        uint8_t src_pixel[4];
-        uint8_t dst_pixel[4];
-        unsigned int x = ctx->left_to_right ? xi : vis_dst->width - 1 - xi;
-        int src_x = vis_src->x + x;
-        int src_y = vis_src->y + y;
-        int dst_x = vis_dst->x + x;
-        int dst_y = vis_dst->y + y;
-        uint32_t pattern = 0;
-        uint32_t result;
-
-        /* Preserve reads, including their order, before brush evaluation. */
-        if (!ati_2d_surface_read(s, ctx, true, src_x, src_y,
-                                 src_pixel, bypp) ||
-            (preserve_destination &&
-             !ati_2d_surface_read(s, ctx, false, dst_x, dst_y,
-                                  dst_pixel, bypp))) {
-            return false;
-        }
-        if (!generic) {
-            /* Only SRCCOPY needs a source in the non-generic path. */
-            memcpy(dst_pixel, src_pixel, bypp);
-        } else {
-            if (pattern_needed && !ati_2d_brush_supported(ctx)) {
-                qemu_log_mask(LOG_UNIMP, "Unsupported ATI 2D brush type %u\n",
-                              ctx->brush_type);
-                return false;
-            }
-            if ((!pattern_needed ||
-                 ati_2d_brush_pixel(ctx, dst_x, dst_y, &pattern)) &&
-                ati_2d_composite_pixel(ctx, pattern,
-                    ati_load_pixel(ctx, src_pixel),
-                    destination_needed ? ati_load_pixel(ctx, dst_pixel) : 0,
-                    false, &result)) {
-                ati_store_pixel(ctx, dst_pixel, make_filler(ctx->bpp, result));
-            }
-        }
-        /* Skipped pixels write back their preserved values. */
-        if (!ati_2d_surface_write(s, ctx, dst_x, dst_y, dst_pixel, bypp)) {
-            return false;
-        }
-    }
+    memcpy(ctx->dst_bits + offset, buf, length);
+    memory_region_set_dirty(&ctx->vga->vram,
+                            ctx->dst_vram_offset + offset, length);
     return true;
-}
-
-static bool ati_2d_surface_vram_bounds(const ATI2DCtx *ctx, bool source,
-                                       const QemuRect *rect,
-                                       uint64_t *first, uint64_t *last)
-{
-    unsigned int cpp = ctx->bpp / 8;
-    unsigned int tile = source ? ctx->src_tile : ctx->dst_tile;
-    uint32_t address = source ? ctx->src_offset : ctx->dst_offset;
-    unsigned int stride = source ? ctx->src_stride : ctx->dst_stride;
-    uint64_t bytes = (uint64_t)rect->width * cpp;
-
-    if (!tile) {
-        uint64_t base = source ? ctx->src_vram_offset : ctx->dst_vram_offset;
-
-        if (!(source ? ctx->src_bits : ctx->dst_bits)) {
-            return false;
-        }
-        *first = base + (uint64_t)rect->y * stride + rect->x * cpp;
-        *last = *first + (uint64_t)(rect->height - 1) * stride + bytes;
-        return true;
-    }
-    *first = UINT64_MAX;
-    *last = 0;
-    for (unsigned int y = 0; y < rect->height; y++) {
-        for (unsigned int done = 0; done < bytes; ) {
-            unsigned int x = rect->x * cpp + done;
-            unsigned int length = MIN(bytes - done, 16 - (x & 15));
-            uint64_t offset, physical;
-
-            if (!ati_2d_tile_offset(ctx->s, address, stride, cpp, tile,
-                                     x, rect->y + y, &offset) ||
-                !ati_r100_gpu_vram_offset(ctx->s, address + offset,
-                                           length, &physical)) {
-                return false;
-            }
-            *first = MIN(*first, physical);
-            *last = MAX(*last, physical + length);
-            done += length;
-        }
-    }
-    return true;
-}
-
-static bool ati_2d_tiled_disjoint(const ATI2DCtx *ctx,
-                                  const QemuRect *source,
-                                  const QemuRect *destination)
-{
-    uint64_t src_first, src_last, dst_first, dst_last;
-
-    return ati_2d_surface_vram_bounds(ctx, true, source,
-                                      &src_first, &src_last) &&
-           ati_2d_surface_vram_bounds(ctx, false, destination,
-                                      &dst_first, &dst_last) &&
-           (src_last <= dst_first || dst_last <= src_first);
-}
-
-static bool ati_2d_do_blt_staged(ATIVGAState *s, const ATI2DCtx *ctx,
-                                 QemuRect vis_src, QemuRect vis_dst,
-                                 bool source_needed)
-{
-    unsigned int row_bytes = vis_dst.width * (ctx->bpp / 8);
-    size_t buffer_size = (size_t)row_bytes * (source_needed ? 2 : 1);
-    bool reuse = !s->blt_row_buffer_busy && buffer_size <= 128 * KiB;
-    g_autofree uint8_t *private_buffer = NULL;
-    uint8_t *buffer;
-    uint8_t *src_row;
-    uint8_t *dst_row;
-    bool success = false;
-    bool preserve_destination = ati_2d_preserve_destination(ctx);
-    uint8_t rop = ctx->rop3 >> 16;
-    bool cache_brush = ((rop ^ (rop >> 4)) & 0x0f) &&
-                       !ctx->solid_brush && ati_2d_brush_supported(ctx);
-    bool brush_valid = false;
-    uint32_t brush_data[ARRAY_SIZE(s->regs.brush_data)];
-    ATI2DBrush brush;
-    unsigned int yi;
-
-    g_autofree uint8_t *tile_source = NULL;
-    bool tiled_disjoint = false;
-
-    if (source_needed && !ctx->host_data_active &&
-        (ctx->src_tile || ctx->dst_tile)) {
-        tiled_disjoint = ati_2d_tiled_disjoint(ctx, &vis_src, &vis_dst);
-        if (!tiled_disjoint) {
-            tile_source = g_malloc((size_t)row_bytes * vis_src.height);
-            for (unsigned int row = 0; row < vis_src.height; row++) {
-                if (!ati_2d_surface_read(s, ctx, true,
-                                         vis_src.x, vis_src.y + row,
-                                         tile_source + (size_t)row * row_bytes,
-                                         row_bytes)) {
-                    return false;
-                }
-            }
-        }
-    }
-    if (reuse) {
-        s->blt_row_buffer_busy = true;
-        if (s->blt_row_buffer_size < buffer_size) {
-            s->blt_row_buffer = g_realloc(s->blt_row_buffer, buffer_size);
-            s->blt_row_buffer_size = buffer_size;
-        }
-        buffer = s->blt_row_buffer;
-    } else {
-        private_buffer = g_malloc(buffer_size);
-        buffer = private_buffer;
-    }
-    dst_row = buffer;
-    src_row = source_needed ? buffer + row_bytes : NULL;
-
-    for (yi = 0; yi < vis_dst.height; yi++) {
-        ATI2DCtx row = *ctx;
-        unsigned int y = ctx->top_to_bottom ? yi :
-                         vis_dst.height - 1 - yi;
-        int src_y = vis_src.y + y;
-        int dst_y = vis_dst.y + y;
-        QemuRect local_src;
-        QemuRect local_dst;
-        bool overlap = false;
-        const uint8_t *source = src_row;
-        uint8_t *destination = dst_row;
-        unsigned int bypp = ctx->bpp / 8;
-
-        if (source_needed && !ctx->host_data_active && !tile_source &&
-            !tiled_disjoint &&
-            (!ati_2d_staged_row_overlap(s, ctx, &vis_src, &vis_dst, y,
-                                        row_bytes, &overlap) ||
-             (overlap &&
-              !ati_2d_do_blt_staged_overlap(s, ctx, &vis_src, &vis_dst, y,
-                                             preserve_destination)))) {
-            goto out;
-        }
-        if (overlap) {
-            continue;
-        }
-
-        /*
-         * A staged destination is committed only after evaluation.  Reading
-         * its old pixels through DMA could alter the source via MMIO, so
-         * retain the source snapshot whenever those reads are required.
-         */
-        if (tile_source) {
-            source = tile_source + (size_t)y * row_bytes;
-        } else if (source_needed && ctx->src_bits && !preserve_destination) {
-            source = ctx->src_bits + (size_t)src_y * ctx->src_stride +
-                     (size_t)vis_src.x * bypp;
-        } else if (source_needed &&
-                   !ati_2d_surface_read(s, ctx, true, vis_src.x, src_y,
-                                        src_row, row_bytes)) {
-            goto out;
-        }
-        if (ctx->dst_bits) {
-            /* All faultable source reads have finished before row writes. */
-            destination = ctx->dst_bits + (size_t)dst_y * ctx->dst_stride +
-                          (size_t)vis_dst.x * bypp;
-        } else if (preserve_destination &&
-                   !ati_2d_surface_read(s, ctx, false, vis_dst.x, dst_y,
-                                        dst_row, row_bytes)) {
-            goto out;
-        }
-        /* Otherwise every byte is overwritten, or rejected before writing. */
-
-        qemu_rect_init(&local_src, 0, 0, vis_src.width, 1);
-        qemu_rect_init(&local_dst, 0, 0, vis_dst.width, 1);
-        row.src = local_src;
-        row.dst = local_dst;
-        row.scissor = local_dst;
-        row.source_clip_active = false;
-        row.src_bits = source;
-        row.dst_bits = destination;
-        row.src_stride = row_bytes;
-        row.dst_stride = row_bytes;
-        row.src_vram_offset = 0;
-        row.dst_vram_offset = row_bytes;
-        row.host_data_active = true;
-        /* Keep the full phase; ati_2d_brush_pixel() wraps to the brush size. */
-        row.brush_x = ctx->brush_x - vis_dst.x;
-        row.brush_y = ctx->brush_y - dst_y;
-        if (cache_brush) {
-            if (!brush_valid ||
-                memcmp(brush_data, ctx->brush_data, sizeof(brush_data))) {
-                memcpy(brush_data, ctx->brush_data, sizeof(brush_data));
-                ati_2d_prepare_brush(ctx, &brush);
-                brush_valid = true;
-            }
-            row.prepared_brush = &brush;
-        }
-        if (!ati_2d_do_blt_direct(&row, local_src, local_dst, 0)) {
-            goto out;
-        }
-        if (ctx->dst_bits) {
-            memory_region_set_dirty(&ctx->vga->vram,
-                ctx->dst_vram_offset + (size_t)dst_y * ctx->dst_stride +
-                (size_t)vis_dst.x * bypp, row_bytes);
-        } else if (!ati_2d_surface_write(s, ctx, vis_dst.x, dst_y,
-                                         dst_row, row_bytes)) {
-            goto out;
-        }
-    }
-    success = true;
-out:
-    if (reuse) {
-        s->blt_row_buffer_busy = false;
-    }
-    return success;
 }
 
 static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
@@ -1553,10 +1149,8 @@ static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
     QemuRect vis_src;
     QemuRect vis_dst;
     uint8_t *src_bits;
-    uint8_t *read_bits;
     uint64_t pixels;
     uint64_t end;
-    uint64_t read_vram_offset;
     bool source_needed;
 
     if (!ctx->bpp) {
@@ -1570,12 +1164,6 @@ static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
                                 ctx->dst_tile, &vis_dst, "destination", true,
                                 &direct.dst_bits,
                                 &direct.dst_vram_offset)) {
-        return false;
-    }
-    if (ati_2d_preserve_destination(ctx) && !direct.dst_bits &&
-        !ati_2d_prepare_surface(s, ctx, ctx->dst_offset, ctx->dst_stride,
-                                ctx->dst_tile, &vis_dst, "destination", false,
-                                &read_bits, &read_vram_offset)) {
         return false;
     }
     source_needed = ati_2d_source_needed(ctx);
@@ -1597,7 +1185,7 @@ static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
     }
     pixels = (uint64_t)vis_dst.width * vis_dst.height;
     if (pixels > ATI_2D_MAX_PIXELS ||
-        (account_work && !ati_3d_consume_2d_work(s, pixels))) {
+        (account_work && !ati_cce_consume_work(s, pixels, true))) {
         return false;
     }
     DPRINTF("dst: (%d,%d) %dx%d -> vis_dst: (%d,%d) %dx%d\n",
@@ -1607,21 +1195,18 @@ static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
             ctx->src.x, ctx->src.y, ctx->dst.width, ctx->dst.height,
             vis_src.x, vis_src.y, vis_src.width, vis_src.height);
 
-    if (direct.dst_bits && (!source_needed || direct.src_bits)) {
-        bool success = ati_2d_do_blt_direct(&direct, vis_src, vis_dst,
-                                            use_pixman);
-
-        /*
-         * Direct rendering either rejects the operation before writing or
-         * completes it, so successful output can be dirtied once here.
-         */
-        if (success) {
-            ati_2d_mark_direct_dirty(&direct, &vis_dst);
-        }
-        return success;
+    if (!direct.dst_bits || (source_needed && !direct.src_bits)) {
+        return false;
     }
-    return ati_2d_do_blt_staged(s, &direct, vis_src, vis_dst,
-                                source_needed);
+    /*
+     * Direct rendering either rejects the operation before writing or
+     * completes it, so successful output can be dirtied once here.
+     */
+    if (!ati_2d_do_blt_direct(&direct, vis_src, vis_dst, use_pixman)) {
+        return false;
+    }
+    ati_2d_mark_direct_dirty(&direct, &vis_dst);
+    return true;
 }
 
 void ati_2d_blt(ATIVGAState *s)
@@ -1713,28 +1298,11 @@ static void ati_host_data_advance(ATIVGAState *s, const ATI2DCtx *ctx,
     }
 }
 
-static uint32_t ati_radeon_host_data_swap_word(const ATIVGAState *s,
-                                               uint32_t data)
-{
-    switch (s->regs.rbbm_guicntl & HOST_DATA_SWAP_MASK) {
-    case HOST_DATA_SWAP_16BIT:
-        return ((data & 0x00ff00ff) << 8) |
-               ((data & 0xff00ff00) >> 8);
-    case HOST_DATA_SWAP_32BIT:
-        return bswap32(data);
-    case HOST_DATA_SWAP_HDW:
-        return (data << 16) | (data >> 16);
-    default:
-        return data;
-    }
-}
-
 static uint32_t ati_rage128_host_data_swap_word(const ATIVGAState *s,
                                                 uint32_t data,
                                                 unsigned int bpp)
 {
-    if (s->dev_id != PCI_DEVICE_ID_ATI_RAGE128_PF ||
-        !(s->regs.dp_datatype & HOST_BIG_ENDIAN_EN)) {
+    if (!(s->regs.dp_datatype & HOST_BIG_ENDIAN_EN)) {
         return data;
     }
     if (bpp == 16) {
@@ -1744,26 +1312,18 @@ static uint32_t ati_rage128_host_data_swap_word(const ATIVGAState *s,
     return bpp == 32 ? bswap32(data) : data;
 }
 
-/*
- * One host data pixel. With @raw the bytes go to the frame buffer as they
- * are: on a big endian frame buffer they are read big endian, so that
- * ati_store_pixel() puts them back in the same order.
- */
-static uint32_t ati_host_data_color(const uint8_t *data, unsigned int bypp,
-                                    bool raw)
+/* One little endian host data pixel */
+static uint32_t ati_host_data_color(const uint8_t *data, unsigned int bypp)
 {
     switch (bypp) {
     case 1:
         return data[0];
     case 2:
-        return raw ? lduw_be_p(data) : lduw_le_p(data);
+        return lduw_le_p(data);
     case 3:
-        return raw ? (uint32_t)data[0] << 16 | (uint32_t)data[1] << 8 |
-                     data[2] :
-                     data[0] | (uint32_t)data[1] << 8 |
-                     (uint32_t)data[2] << 16;
+        return data[0] | (uint32_t)data[1] << 8 | (uint32_t)data[2] << 16;
     case 4:
-        return raw ? ldl_be_p(data) : ldl_le_p(data);
+        return ldl_le_p(data);
     default:
         g_assert_not_reached();
     }
@@ -1779,15 +1339,6 @@ static bool ati_host_data_color_write(ATIVGAState *s, const ATI2DCtx *ctx,
     unsigned int total;
     unsigned int offset = 0;
     bool success = true;
-    /*
-     * Radeon colour host data on a big endian frame buffer: without
-     * HOST_BIG_ENDIAN_EN the words are already in the byte order of the
-     * frame buffer (AIX, which swaps them with RBBM_GUICNTL). With it they
-     * hold big endian pixels, which go to the frame buffer in its byte
-     * order, as fills do (the HP-UX 11.31 X server, XFree86 4.2 radeon).
-     */
-    bool raw = !ctx->rage128 && ctx->vga->big_endian_fb &&
-               !(s->regs.dp_datatype & HOST_BIG_ENDIAN_EN);
 
     memcpy(stream, s->host_data.pending, s->host_data.pending_count);
     total = s->host_data.pending_count;
@@ -1808,8 +1359,7 @@ static bool ati_host_data_color_write(ATIVGAState *s, const ATI2DCtx *ctx,
             for (unsigned int i = 0; i < count; i++) {
                 pixels[i] = make_filler(
                     ctx->bpp,
-                    ati_host_data_color(&stream[offset + i * bypp], bypp,
-                                        raw));
+                    ati_host_data_color(&stream[offset + i * bypp], bypp));
             }
             if (!ati_host_data_blit_pixels(s, ctx, pixels, count,
                                            s->host_data.col, true)) {
@@ -1900,7 +1450,7 @@ static bool ati_host_data_mono_blit(ATIVGAState *s, const ATI2DCtx *ctx,
         visible += clipped.width;
         first = last;
     }
-    if (!ati_3d_consume_2d_work(s, visible)) {
+    if (!ati_cce_consume_work(s, visible, true)) {
         return false;
     }
 
@@ -2149,9 +1699,6 @@ bool ati_host_data_write(ATIVGAState *s, uint32_t data, bool last)
         return false;
     }
 
-    if (s->dev_id != PCI_DEVICE_ID_ATI_RAGE128_PF) {
-        data = ati_radeon_host_data_swap_word(s, data);
-    }
     s->host_data.acc[s->host_data.next] = data;
     if (last) {
         ati_host_data_consume(s, 0, s->host_data.next + 1);
@@ -2209,7 +1756,7 @@ static bool ati_2d_line_pixel(const ATI2DCtx *ctx, int x, int y,
 {
     ATI2DCtx pixel = *ctx;
 
-    if (!ati_3d_consume_2d_work(ctx->s, 1)) {
+    if (!ati_cce_consume_work(ctx->s, 1, true)) {
         return false;
     }
     qemu_rect_init(&pixel.dst, x, y, 1, 1);
@@ -2220,7 +1767,7 @@ static bool ati_2d_line_pixel(const ATI2DCtx *ctx, int x, int y,
         pixel.brush_y = (y - phase) & 31;
     }
     ati_2d_do_blt(ctx->s, &pixel, 0, false);
-    return !ctx->s->r100_3d.command_budget_exhausted;
+    return true;
 }
 
 /* Software Bresenham arithmetic leaves the setup registers unchanged. */
@@ -2262,93 +1809,6 @@ static void ati_2d_bresenham(ATIVGAState *s, unsigned int length)
     ati_2d_complete(s);
 }
 
-/*
- * Radeon DST_LINE_END: a line from DST_LINE_START, without the last pixel
- * unless DST_LAST_PEL is set. DST_LINE_START moves to the end, so the next
- * DST_LINE_END continues a polyline (AIX draws lines this way).
- */
-void ati_2d_line(ATIVGAState *s, uint32_t end)
-{
-    ATI2DCtx ctx;
-    int x = (int16_t)s->regs.dst_line_start;
-    int y = (int16_t)(s->regs.dst_line_start >> 16);
-    int x1 = (int16_t)end, y1 = (int16_t)(end >> 16);
-    int dx = abs(x1 - x), dy = abs(y1 - y);
-    int sx = x < x1 ? 1 : -1, sy = y < y1 ? 1 : -1;
-    int err = (dx > dy ? dx : -dy) / 2, e, n;
-    unsigned int phase = s->regs.brush_y_x & 31;
-
-    s->regs.dst_line_start = end;
-
-    ati_host_data_finish(s);
-    setup_2d_blt_ctx(s, &ctx);
-    ctx.source_clip_active = false;
-    n = MAX(dx, dy) + (s->regs.dp_cntl & DST_LAST_PEL ? 1 : 0);
-    while (n--) {
-        if (!ati_2d_line_pixel(&ctx, x, y, phase++)) {
-            break;
-        }
-        e = err;
-        if (e > -dx) {
-            err -= dy;
-            x += sx;
-        }
-        if (e < dy) {
-            err += dx;
-            y += sy;
-        }
-    }
-    ati_2d_complete(s);
-}
-
-void ati_2d_polyline(ATIVGAState *s, const uint32_t *points,
-                     unsigned int count)
-{
-    ATI2DCtx ctx;
-    unsigned int phase = s->regs.brush_y_x & 31;
-
-    ati_host_data_finish(s);
-    setup_2d_blt_ctx(s, &ctx);
-    ctx.source_clip_active = false;
-    for (unsigned int vertex = 1; vertex < count; vertex++) {
-        int x = ati_coord_14(points[vertex - 1]);
-        int y = ati_coord_14(points[vertex - 1] >> 16);
-        int end_x = ati_coord_14(points[vertex]);
-        int end_y = ati_coord_14(points[vertex] >> 16);
-        int dx = abs(end_x - x);
-        int dy = abs(end_y - y);
-        int xdir = end_x >= x ? 1 : -1;
-        int ydir = end_y >= y ? 1 : -1;
-        bool major_y = dy > dx;
-        int length = MAX(dx, dy);
-        int error = -length;
-        int inc = 2 * MIN(dx, dy);
-
-        /* Exclude the endpoint so shared vertices are drawn once. */
-        for (int i = 0; i < length; i++, phase++) {
-            if (!ati_2d_line_pixel(&ctx, x, y, phase)) {
-                ati_2d_complete(s);
-                return;
-            }
-            error += inc;
-            if (error >= 0) {
-                error -= 2 * length;
-                if (major_y) {
-                    x += xdir;
-                } else {
-                    y += ydir;
-                }
-            }
-            if (major_y) {
-                y += ydir;
-            } else {
-                x += xdir;
-            }
-        }
-    }
-    ati_2d_complete(s);
-}
-
 /* Integer edge slopes and half-open spans approximate trapezoid coverage. */
 static void ati_2d_trapezoid(ATIVGAState *s, unsigned int height)
 {
@@ -2385,7 +1845,7 @@ static void ati_2d_trapezoid(ATIVGAState *s, unsigned int height)
         }
         pixels += right - left;
         if (pixels > ATI_2D_MAX_PIXELS ||
-            !ati_3d_consume_2d_work(s, right - left)) {
+            !ati_cce_consume_work(s, right - left, true)) {
             break;
         }
         qemu_rect_init(&row.dst, left, y + ydir * (int)i, right - left, 1);
@@ -2445,7 +1905,7 @@ static void ati_2d_stretch(ATIVGAState *s)
     }
     setup_2d_blt_ctx(s, &ctx);
     cpp = ctx.bpp / 8;
-    if (!cpp || !ati_3d_consume_2d_work(s, (uint64_t)dw * dh)) {
+    if (!cpp || !ati_cce_consume_work(s, (uint64_t)dw * dh, true)) {
         return;
     }
     source = ctx;
@@ -2514,9 +1974,6 @@ static uint32_t *ati_2d_extra_register(ATIVGAState *s, hwaddr address)
     if (address >= DST_BRES_ERR && address <= DST_BRES_DEC) {
         return &s->regs.bres[(address - DST_BRES_ERR) / 4];
     }
-    if (s->dev_id != PCI_DEVICE_ID_ATI_RAGE128_PF) {
-        return NULL;
-    }
     if (address >= LEAD_BRES_ERR && address <= LEAD_BRES_DEC) {
         return &s->regs.bres[(address - LEAD_BRES_ERR) / 4];
     }
@@ -2570,21 +2027,18 @@ bool ati_2d_reg_write(ATIVGAState *s, hwaddr addr, uint64_t value,
                             0x3fff);
         return true;
     }
-    if (s->dev_id == PCI_DEVICE_ID_ATI_RAGE128_PF) {
-        if (addr == LEAD_BRES_LNTH || addr == LEAD_BRES_LNTH_SUB) {
-            ati_2d_trapezoid(s, (value >>
-                                (addr == LEAD_BRES_LNTH_SUB ? 4 : 0)) &
-                                0x3fff);
-            return true;
-        }
-        if (addr == DST_X_SUB || addr == DST_Y_SUB || addr == TRAIL_X_SUB) {
-            uint32_t *coord = addr == DST_X_SUB ? &s->regs.dst_x :
-                              addr == DST_Y_SUB ? &s->regs.dst_y :
-                              &s->regs.trail[3];
+    if (addr == LEAD_BRES_LNTH || addr == LEAD_BRES_LNTH_SUB) {
+        ati_2d_trapezoid(s, (value >> (addr == LEAD_BRES_LNTH_SUB ? 4 : 0)) &
+                            0x3fff);
+        return true;
+    }
+    if (addr == DST_X_SUB || addr == DST_Y_SUB || addr == TRAIL_X_SUB) {
+        uint32_t *coord = addr == DST_X_SUB ? &s->regs.dst_x :
+                          addr == DST_Y_SUB ? &s->regs.dst_y :
+                          &s->regs.trail[3];
 
-            *coord = (value >> 4) & 0x3fff;
-            return true;
-        }
+        *coord = (value >> 4) & 0x3fff;
+        return true;
     }
     return false;
 }
