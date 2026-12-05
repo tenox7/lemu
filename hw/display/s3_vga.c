@@ -2,6 +2,7 @@
  * QEMU PCI S3 Trio (VGA compatible)
  *
  * Copyright (c) 2017 Hervé Poussineau
+ * Copyright (c) 2026 Antoni Sawicki
  * Copyright (c) 2026 meowthink
  *
  * This program is free software; you can redistribute it and/or
