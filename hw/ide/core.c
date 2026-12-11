@@ -1409,8 +1409,20 @@ void ide_ioport_write(void *opaque, uint32_t addr, uint32_t val)
     if (reg_num != 7) {
         ide_end_drq_early(s);
     }
-    /* ignore writes to command block while busy with previous command */
-    if (reg_num != 7 && (s->status & (BUSY_STAT|DRQ_STAT))) {
+    /*
+     * ignore writes to command block while busy with previous command.
+     * With regs-during-drq, DRQ alone does not block them (see IDEBus).
+     */
+    if (reg_num != 7 &&
+        (s->status & (bus->regs_during_drq ? BUSY_STAT
+                                           : BUSY_STAT | DRQ_STAT))) {
+        /* Both drives latch the DEV bit, so a real bus switches drives. */
+        if (bus->regs_during_drq && reg_num == ATA_IOPORT_WR_DEVICE_HEAD) {
+            IDEState *other = &bus->ifs[!bus->unit];
+
+            other->select = val | ATA_DEV_ALWAYS_ON;
+            bus->unit = (val & ATA_DEV_SELECT) ? 1 : 0;
+        }
         return;
     }
 
@@ -2337,6 +2349,13 @@ void ide_bus_exec_cmd(IDEBus *bus, uint32_t val)
         return;
     }
 
+    /* With regs-during-drq, a new command ends an unfinished PIO transfer */
+    if (bus->regs_during_drq &&
+        (s->status & (BUSY_STAT | DRQ_STAT)) == DRQ_STAT &&
+        !s->bus->dma->aiocb) {
+        ide_transfer_halt(s);
+    }
+
     /* Only RESET is allowed while BSY and/or DRQ are set,
      * and only to ATAPI devices. */
     ide_end_drq_early(s);
@@ -2573,7 +2592,8 @@ void ide_ctrl_write(void *opaque, uint32_t addr, uint32_t val)
 static bool ide_is_pio_out(IDEState *s)
 {
     if (s->end_transfer_func == ide_sector_write ||
-        s->end_transfer_func == ide_atapi_cmd) {
+        s->end_transfer_func == ide_atapi_cmd ||
+        s->end_transfer_func == ide_atapi_mode_select_end) {
         return false;
     } else if (s->end_transfer_func == ide_sector_read ||
                s->end_transfer_func == ide_transfer_stop ||
@@ -3046,6 +3066,7 @@ static EndTransferFunc* transfer_end_table[] = {
         ide_atapi_cmd_reply_end,
         ide_atapi_cmd,
         ide_dummy_transfer_stop,
+        ide_atapi_mode_select_end,  /* last: the others keep their index */
 };
 
 static int transfer_end_table_idx(EndTransferFunc *fn)
