@@ -1,3 +1,5 @@
+.. Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+
 .. _QEMU-PC-System-emulator:
 
 x86 System emulator
@@ -14,6 +16,7 @@ Board-specific documentation
 .. toctree::
    :maxdepth: 1
 
+   i386/pc-i440bx
    i386/pc
    i386/microvm
    i386/nitro-enclave

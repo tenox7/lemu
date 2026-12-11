@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+
 roms = []
 if unpack_edk2_blobs
   fds = [
@@ -27,6 +29,7 @@ blobs = [
   'ast27x0_bootrom.bin',
   'bios.bin',
   'bios-256k.bin',
+  'bios-i440bx.bin',
   'bios-microvm.bin',
   'qboot.rom',
   'vgabios.bin',
@@ -41,6 +44,7 @@ blobs = [
   'openbios-sparc32',
   'openbios-sparc64',
   'openbios-ppc',
+  'openbios-ppc-mac99',
   'QEMU,tcx.bin',
   'QEMU,cgthree.bin',
   'pxe-e1000.rom',
@@ -96,6 +100,16 @@ blobs = [
   'vof.bin',
   'vof-nvram.bin',
 ]
+
+# The ROMs of ATI's Mac cards are ATI's firmware, not in git: they are
+# installed when they have been put here (see README).
+foreach f : ['ati-mac-rage128p.rom', 'ati-mac-r100.rom', 'ati-mac-rv100.rom',
+             'ati-mac-rv200.rom', 'ati-mac-r200.rom', 'ati-mac-rv250d.rom',
+             'ati-mac-rv280.rom', 'ati-mac-rv280b.rom']
+  if fs.exists(meson.current_source_dir() / f)
+    blobs += f
+  endif
+endforeach
 
 if get_option('install_blobs')
   install_data(blobs, install_dir: qemu_datadir, install_mode: 'rw-r--r--')

@@ -2,6 +2,8 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * IA-64 virtual PC platform.
+ *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  */
 
 #include "qemu/osdep.h"
@@ -2145,6 +2147,8 @@ static const IA64VpcCompatDefault ia64_vpc_compat_defaults[] = {
     /* Keep the VGA's EDID and the IA-64 VBE default at the legacy 1280x1024. */
     { "ati-vga", "xres", "1280" },
     { "ati-vga", "yres", "1024" },
+    { "radeon", "xres", "1280" },
+    { "radeon", "yres", "1024" },
     { "VGA", "xres", "1280" },
     { "VGA", "yres", "1024" },
     /*

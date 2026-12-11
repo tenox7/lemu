@@ -1,4 +1,5 @@
 .. SPDX-License-Identifier: GPL-2.0-or-later
+.. Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
 
 GPU emulation source notice
 ===========================
@@ -45,6 +46,15 @@ The references below describe guest programming interfaces.  The listed
 approximations are emulator policies and do not establish exact hardware
 behavior.
 
+Two devices use them.  ``ati-vga`` (``hw/display/ati.c``, ``ati_2d.c`` and
+``ati_cce.c``) is the Rage 128 Pro only.  The Radeon R100 and R200
+generations (RV100, RV200, ES1000, R200, RV250 and RV280 among them) are the
+``radeon`` device in ``hw/display/radeon*.c`` (see :ref:`radeon`), which
+no longer shares code with ``ati-vga``: the R100 references below (the
+``[r100-*]`` and ``[amd-r5xx-packets]`` sources, X.Org xf86-video-ati, Mesa,
+``radeon_combios.c`` and ``radeon_legacy_encoders.c``) now apply to
+``hw/display/radeon*.c``.  The R100 rows name the ``radeon`` functions.
+
 .. list-table:: Implementation and reference coverage
    :header-rows: 1
    :widths: 25 35 40
@@ -68,8 +78,7 @@ behavior.
      - Integer edge slopes with left-inclusive, right-exclusive spans.
        Fractional coordinates and lengths are truncated, and initial edge
        error terms are ignored.  Setup registers remain unchanged.
-   * - ``r100_polyline()`` in ``hw/display/ati_3d.c`` and
-       ``ati_2d_polyline()`` in ``hw/display/ati_2d.c``
+   * - ``radeon_cp_polyline()`` in ``hw/display/radeon_cp.c``
      - AMD's R5xx legacy packet description [amd-r5xx-packets]_,
        Linux's ``RADEON_CP_PACKET3_CNTL_POLYLINE`` definition
        [r100-surface-linux]_; X.Org's
@@ -100,8 +109,8 @@ behavior.
        ``radeon_legacy_crtc.c`` [r100-linux]_.
      - Divider encodings, pixel-clock calculation and update completion.
        An atomic request applies the staged dividers immediately and clears
-       the request bit.  Post-divider encoding 5 selects division by 16 on
-       Radeon and is reserved on Rage128.  PLL settling and synchronization
+       the request bit.  Post-divider encoding 5 (division by 16 on Radeon)
+       is reserved on Rage128.  PLL settling and synchronization
        to vertical sync are not modeled.  Invalid timings use a 60 Hz fallback.
    * - ``ati_vga_switch_mode()`` and the common VGA scanout
      - The separate VGA and native CRTC save/restore paths in X.Org's
@@ -109,7 +118,8 @@ behavior.
      - ATI native scanout uses synthetic VBE geometry without modifying the
        legacy VGA CRTC, graphics or sequencer registers.  VGA I/O and planar
        memory accesses keep the legacy register interpretation.
-   * - Rage128 paths in ``ati_2d_tile_offset()`` and ``ati_scanout_read()``
+   * - ``ati_2d_prepare_surface()`` in ``hw/display/ati_2d.c`` and
+       ``ati_scanout_map()`` in ``hw/display/ati.c``
      - The references above do not establish a physical tiled framebuffer
        address mapping.
      - Tiled 2D source and destination accesses are unimplemented and leave
@@ -133,13 +143,13 @@ behavior.
        until reset or ring reconfiguration.
        PIO submission, AGP translation, read-pointer memory writeback,
        microcode execution and the other type-3 commands are not modeled.
-   * - Radeon paths in ``ati_2d_tile_offset()`` and ``ati_scanout_read()``
+   * - ``radeon_tile_offset()`` in ``hw/display/radeon_2d.c`` and
+       ``radeon_scanout_map()`` in ``hw/display/radeon.c``
      - Mesa's ``radeon_span.c`` [r100-mesa]_ and Linux's
        ``radeon_crtc_do_set_base()`` [r100-linux]_.
      - Radeon macrotiles, 32-bit destination microtiles and tiled panning.
        These layouts are separate from the unsupported Rage128 layout.
-   * - ``ati_surface_read()`` and ``ati_surface_write()`` in
-       ``hw/display/ati.c``
+   * - The surface aperture in ``hw/display/radeon.c``
      - Linux's ``r100_set_surface_reg()`` [r100-surface-linux]_ and the
        Radeon address layouts above; ``radeonfb_set_par()``
        [r100-fb-linux]_ for non-surface byte swapping.
@@ -155,7 +165,9 @@ Reference versions and licenses
 
 License terms appear in the referenced file headers and DirectFB's
 distributed license text.  Notices for adapted code are included in
-``hw/display/ati.c``, ``hw/display/ati_regs.h`` and ``hw/display/ati_3d.c``.
+``hw/display/ati.c`` and ``hw/display/ati_regs.h``.  ``hw/display/ati_3d.c``,
+which held the R100 3D engine of ``ati-vga``, is gone; the R100 3D engine is
+``hw/display/radeon_3d.c``.
 
 .. [r128-xorg] `X.Org xf86-video-r128 6.10.2
    <https://xorg.freedesktop.org/archive/individual/driver/xf86-video-r128-6.10.2.tar.bz2>`__,
@@ -193,9 +205,9 @@ distributed license text.  Notices for adapted code are included in
 
 .. [r100-mesa] `Mesa 7.11.2
    <https://archive.mesa3d.org/older-versions/7.x/7.11.2/MesaLib-7.11.2.tar.bz2>`__,
-   ``src/mesa/drivers/dri/radeon/radeon_span.c``.  Its MIT/X11-style notice,
-   including the required Weather Channel attribution, is preserved with the
-   adapted address equations in ``hw/display/ati_3d.c``.
+   ``src/mesa/drivers/dri/radeon/radeon_span.c``.  Its MIT/X11-style notice
+   includes the required Weather Channel attribution.  The address equations
+   are used by the ``radeon`` device (``hw/display/radeon*.c``).
 
 .. [r100-linux] Linux v6.12,
    `drivers/gpu/drm/radeon/radeon_legacy_crtc.c
@@ -210,7 +222,8 @@ distributed license text.  Notices for adapted code are included in
    `drivers/gpu/drm/radeon/radeon_reg.h
    <https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/radeon/radeon_reg.h>`__.
    Both files carry MIT-style permission notices, retained in
-   ``hw/display/ati.c`` and ``hw/display/ati_regs.h``.
+   ``hw/display/ati.c`` and ``hw/display/ati_regs.h``.  The R100 surface
+   registers are emulated by the ``radeon`` device.
 
 .. [r100-fb-linux] Linux v6.12,
    `drivers/video/fbdev/aty/radeon_base.c

@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ */
+
 #ifndef QEMU_QDEV_PROPERTIES_H
 #define QEMU_QDEV_PROPERTIES_H
 
@@ -264,6 +268,7 @@ void qlist_append_link(QList *qlist, Object *obj);
 void *object_field_prop_ptr(Object *obj, const Property *prop);
 
 void qdev_prop_register_global(GlobalProperty *prop);
+void qdev_prop_alias_globals(const char *from, const char *to);
 const GlobalProperty *qdev_find_global_prop(Object *obj,
                                             const char *name);
 int qdev_prop_check_globals(void);

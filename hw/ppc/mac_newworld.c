@@ -3,6 +3,7 @@
  *
  * Copyright (c) 2004-2007 Fabrice Bellard
  * Copyright (c) 2007 Jocelyn Mayer
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -49,6 +50,8 @@
 #include "qemu/osdep.h"
 #include "qemu/datadir.h"
 #include "qemu/units.h"
+#include "qemu/config-file.h"
+#include "qemu/option.h"
 #include "qapi/error.h"
 #include "exec/target_page.h"
 #include "hw/ppc/ppc.h"
@@ -85,6 +88,109 @@
 #define NDRV_VGA_FILENAME "qemu_vga.ndrv"
 
 #define PROM_FILENAME "openbios-ppc"
+/*
+ * The G4's firmware: OpenBIOS with the AGP bus in the device tree, which
+ * runs the Open Firmware FCode of ATI's Mac ROMs (machines/mac99/firmware)
+ */
+#define PROM_AGP_FILENAME "openbios-ppc-mac99"
+
+/* the interrupts of the AGP bus, after those of the PCI buses */
+#define MAC99_AGP_IRQ 0x30
+
+/*
+ * An ATI card given with -device and no bus goes on the AGP bus, as in the
+ * AGP slot of a Power Mac G4 (AGP Graphics), unless it is a radeon with
+ * agp=off
+ */
+/*
+ * The ROMs of Apple's ATI cards in pc-bios: Open Firmware FCode, which
+ * the G4's firmware runs for the console and the ATY nodes that Mac OS
+ * X's ATI drivers want, and the card's ndrv
+ */
+static const struct {
+    uint16_t dev_id;
+    const char *model;      /* the model= of ati-vga or radeon */
+    const char *rom;
+} mac99_ati_roms[] = {
+    { 0x5046, "rage128p", "ati-mac-rage128p.rom" },
+    { 0x5144, "r100", "ati-mac-r100.rom" },
+    { 0x5159, "rv100", "ati-mac-rv100.rom" },
+    { 0x5157, "rv200", "ati-mac-rv200.rom" },
+    { 0x514c, "r200", "ati-mac-r200.rom" },
+    { 0x4966, "rv250d", "ati-mac-rv250d.rom" },
+    { 0x5960, "rv280", "ati-mac-rv280.rom" },
+    { 0x5961, "rv280b", "ati-mac-rv280b.rom" },
+};
+
+/*
+ * The Mac ROM of an ATI card of this driver, model (a name or a PCI
+ * device ID in hex) and x-device-id, or NULL when there is none or it is
+ * not installed
+ */
+static const char *mac99_ati_rom(const char *driver, const char *model,
+                                 const char *dev_id)
+{
+    unsigned long id;
+    char *end;
+
+    if (!strcmp(driver, "ati-vga")) {
+        id = 0x5046;
+    } else if (!strcmp(driver, "radeon")) {
+        id = 0x5159;        /* radeon's default: an RV100, Radeon 7000 */
+        if (model) {
+            id = strtoul(model, &end, 16);
+            if (!*model || *end) {
+                id = 0;
+                for (int i = 0; i < ARRAY_SIZE(mac99_ati_roms); i++) {
+                    if (!strcmp(mac99_ati_roms[i].model, model)) {
+                        id = mac99_ati_roms[i].dev_id;
+                    }
+                }
+            }
+        } else if (dev_id) {
+            id = strtoul(dev_id, NULL, 0);
+        }
+    } else {
+        return NULL;
+    }
+    for (int i = 0; i < ARRAY_SIZE(mac99_ati_roms); i++) {
+        if (mac99_ati_roms[i].dev_id == id) {
+            g_autofree char *path =
+                qemu_find_file(QEMU_FILE_TYPE_BIOS, mac99_ati_roms[i].rom);
+
+            return path ? mac99_ati_roms[i].rom : NULL;
+        }
+    }
+    return NULL;
+}
+
+/*
+ * An ATI card given with -device and no bus goes on the AGP bus, as in the
+ * AGP slot of a Power Mac G4 (AGP Graphics), unless it is a radeon with
+ * agp=off. Without romfile= it gets the ROM of Apple's card of its model.
+ */
+static int mac99_agp_card(void *opaque, QemuOpts *opts, Error **errp)
+{
+    const char *driver = qemu_opt_get(opts, "driver");
+    const char *agp = qemu_opt_get(opts, "agp");
+    const char *rom;
+
+    if (!driver || qemu_opt_get(opts, "bus")) {
+        return 0;
+    }
+    if (!strcmp(driver, "ati-vga") ||
+        (!strcmp(driver, "radeon") &&
+         !(agp && (!strcmp(agp, "off") || !strcmp(agp, "false"))))) {
+        qemu_opt_set(opts, "bus", opaque, &error_abort);
+        rom = mac99_ati_rom(driver, qemu_opt_get(opts, "model"),
+                            qemu_opt_get(opts, "x-device-id"));
+        if (rom && !qemu_opt_get(opts, "romfile")) {
+            qemu_opt_set(opts, "romfile", rom, &error_abort);
+        }
+    }
+    return 0;
+}
+
 #define PROM_BASE 0xfff00000
 #define PROM_SIZE (1 * MiB)
 
@@ -139,7 +245,7 @@ static void ppc_core99_init(MachineState *machine)
     char *filename;
     IrqLines *openpic_irqs;
     int i, j, k, ppc_boot_device, machine_arch, bios_size = -1;
-    const char *bios_name = machine->firmware ?: PROM_FILENAME;
+    const char *bios_name = machine->firmware;
     MemoryRegion *bios = g_new(MemoryRegion, 1);
     hwaddr kernel_base = 0, initrd_base = 0, cmdline_base = 0;
     long kernel_size = 0, initrd_size = 0;
@@ -154,6 +260,7 @@ static void ppc_core99_init(MachineState *machine)
     SysBusDevice *s;
     DeviceState *dev, *pic_dev, *uninorth_pci_dev;
     DeviceState *uninorth_internal_dev = NULL, *uninorth_agp_dev = NULL;
+    BusState *agp_bus = NULL;
     hwaddr nvram_addr = 0xFFF04000;
     uint64_t tbfreq = kvm_enabled() ? kvmppc_get_tbfreq() : TBFREQ;
 
@@ -165,6 +272,10 @@ static void ppc_core99_init(MachineState *machine)
         /* Set time-base frequency to 100 Mhz */
         cpu_ppc_tb_init(env, TBFREQ);
         qemu_register_reset(ppc_core99_reset, cpu);
+    }
+    if (!bios_name) {
+        bios_name = PPC_INPUT(env) == PPC_FLAGS_INPUT_970 ? PROM_FILENAME :
+                                                           PROM_AGP_FILENAME;
     }
 
     /* allocate RAM */
@@ -315,6 +426,14 @@ static void ppc_core99_init(MachineState *machine)
         sysbus_realize_and_unref(s, &error_fatal);
         sysbus_mmio_map(s, 0, 0xf0800000);
         sysbus_mmio_map(s, 1, 0xf0c00000);
+        /* the memory and I/O windows of the AGP bus */
+        memory_region_add_subregion(get_system_memory(), UNI_N_AGP_MEM_BASE,
+                                    sysbus_mmio_get_region(s, 2));
+        memory_region_add_subregion(get_system_memory(), UNI_N_AGP_IO_BASE,
+                                    sysbus_mmio_get_region(s, 3));
+        agp_bus = BUS(PCI_HOST_BRIDGE(uninorth_agp_dev)->bus);
+        qemu_opts_foreach(qemu_find_opts("device"), mac99_agp_card,
+                          (void *)agp_bus->name, NULL);
 
         /* Uninorth internal bus */
         uninorth_internal_dev = qdev_new(
@@ -368,10 +487,14 @@ static void ppc_core99_init(MachineState *machine)
 
     /* TODO: additional PCI buses only wired up for 32-bit machines */
     if (PPC_INPUT(env) != PPC_FLAGS_INPUT_970) {
-        /* Uninorth AGP bus */
+        /*
+         * Uninorth AGP bus: its own lines, so that the card does not share
+         * the PCI slots' (two buses driving one line would lose levels)
+         */
         for (i = 0; i < 4; i++) {
             qdev_connect_gpio_out(uninorth_agp_dev, i,
-                                  qdev_get_gpio_in(pic_dev, 0x1b + i));
+                                  qdev_get_gpio_in(pic_dev,
+                                                   MAC99_AGP_IRQ + i));
         }
 
         /* Uninorth internal bus */
@@ -430,7 +553,21 @@ static void ppc_core99_init(MachineState *machine)
         }
     }
 
-    pci_vga_init(pci_bus);
+    /* the G4's ATI card, a Rage 128 Pro by default, is in its AGP slot */
+    if (agp_bus && (vga_interface_type == VGA_ATI ||
+                    vga_interface_type == VGA_RADEON)) {
+        PCIDevice *vga = pci_vga_new();
+        const char *rom = mac99_ati_rom(object_get_typename(OBJECT(vga)),
+                                        NULL, NULL);
+
+        /* with the ROM of Apple's card */
+        if (rom) {
+            qdev_prop_set_string(DEVICE(vga), "romfile", rom);
+        }
+        pci_realize_and_unref(vga, PCI_BUS(agp_bus), &error_fatal);
+    } else {
+        pci_vga_init(pci_bus);
+    }
 
     if (!graphic_width) {
         graphic_width = 800;
@@ -576,7 +713,12 @@ static void core99_machine_class_init(ObjectClass *oc, const void *data)
     /* SMP is not supported currently */
     mc->max_cpus = 1;
     mc->default_boot_order = "cd";
+#ifdef TARGET_PPC64
     mc->default_display = "std";
+#else
+    /* the Rage 128 Pro of the Power Mac G4 (AGP Graphics) */
+    mc->default_display = "ati";
+#endif
     mc->default_nic = "sungem";
     mc->kvm_type = core99_kvm_type;
 #ifdef TARGET_PPC64

@@ -61,6 +61,7 @@
 #define CONFIG_REG_APER_SIZE                    0x0110
 #define HOST_PATH_CNTL                          0x0130
 #define MEM_CNTL                                0x0140
+#define   MEM_NUM_CHANNELS                        BIT(0)
 #define MC_FB_LOCATION                          0x0148
 #define MC_AGP_LOCATION                         0x014C
 #define MC_STATUS                               0x0150
@@ -154,6 +155,9 @@
 #define PM4_FPU_DMAJOR02                        0x079c
 #define PM4_FPU_STAT                            0x07a0
 #define PM4_STAT                                0x07b8
+/* the R100 bus master DMA channels, on top of the Rage 128 PM4 ones */
+#define RADEON_DMA_GUI_STATUS                   0x0790
+#define RADEON_DMA_VID_STATUS                   0x07b0
 #define PM4_TEST_CNTL                           0x07d0
 #define PM4_MICROCODE_ADDR                      0x07d4
 #define PM4_MICROCODE_RADDR                     0x07d8
@@ -170,6 +174,7 @@
 #define CAP1_TRIG_CNTL                          0x09c0
 #define SURFACE_CNTL                            0x0b00
 #define SURFACE0_LOWER_BOUND                    0x0b04
+#define SURFACE0_INFO                           0x0b0c
 
 #define RBBM_STATUS                             0x0e40
 
@@ -216,6 +221,7 @@
 #define CLR_CMP_CLR_SRC                         0x15c4
 #define CLR_CMP_CLR_DST                         0x15c8
 #define CLR_CMP_MASK                            0x15cc
+#define DP_SRC_ENDIAN                           0x15d4
 #define DP_SRC_FRGD_CLR                         0x15d8
 #define DP_SRC_BKGD_CLR                         0x15dc
 #define DST_LINE_START                          0x1600
@@ -407,6 +413,7 @@
 #define PM4_BUFFER_CNTL_NONPM4                  0x00000000
 
 /* SURFACE_CNTL bit constants */
+#define SURF_TRANSLATION_DIS                    0x00000100
 #define NONSURF_AP0_SWP_16BPP                   0x00100000
 #define NONSURF_AP0_SWP_32BPP                   0x00200000
 #define NONSURF_AP1_SWP_16BPP                   0x00400000
@@ -431,6 +438,7 @@
 #define SRC_MONO_FRGD                           0x00010000
 #define SRC_COLOR                               0x00030000
 #define DP_SRC_DATATYPE                         0x00030000
+#define DP_SRC_DATATYPE2                        0x00040000
 #define DP_BYTE_PIX_ORDER                       0x40000000
 #define DP_HOST_BIG_ENDIAN_EN                   0x20000000
 
@@ -453,6 +461,7 @@
 #define GMC_AUX_CLIP_CLEAR                      0x20000000
 #define GMC_DST_CLR_CMP_FCN_CLEAR               0x10000000
 #define GMC_WRITE_MASK_SET                      0x40000000
+#define GMC_SRC_DATATYPE2                       0x08000000
 #define GMC_DP_CONVERSION_TEMP_6500             0x00000000
 
 /* DP_GUI_MASTER_CNTL ROP3 named constants */
@@ -483,6 +492,14 @@
 #define DST_POLYLINE_NONLAST                    0x00008000
 #define DST_RASTER_STALL                        0x00010000
 #define DST_POLY_EDGE                           0x00040000
+
+/* CLR_CMP_CNTL bit constants */
+#define CLR_CMP_FN_SRC                          0x00000007
+#define CLR_CMP_FN_DST                          0x00000700
+#define CLR_CMP_SRC_SOURCE                      0x03000000
+
+/* SC_*: a sign in bit 15 and a 14 bit magnitude */
+#define RADEON_SC_MASK                          0x0000bfff
 
 /* DP_MIX bit constants */
 #define DP_SRC_RECT                             0x00000200

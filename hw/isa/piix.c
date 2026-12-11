@@ -3,6 +3,7 @@
  *
  * Copyright (c) 2006 Fabrice Bellard
  * Copyright (c) 2018 Hervé Poussineau
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -383,12 +384,15 @@ static void build_pci_isa_aml(AcpiDevAmlIf *adev, Aml *scope)
     Aml *field;
     Aml *sb_scope = aml_scope("\\_SB");
     BusState *bus = qdev_get_child_bus(DEVICE(adev), "isa.0");
+    /* the ISA bridge is S08 at 00:01.0, S38 at 00:07.0 on a 440BX */
+    g_autofree char *p40c = g_strdup_printf("PCI0.S%.02X.P40C",
+                                            PCI_DEVICE(adev)->devfn);
 
     /* PIIX PCI to ISA irq remapping */
     aml_append(scope, aml_operation_region("P40C", AML_PCI_CONFIG,
                                            aml_int(0x60), 0x04));
     /* Fields declarion has to happen *after* operation region */
-    field = aml_field("PCI0.S08.P40C", AML_BYTE_ACC, AML_NOLOCK, AML_PRESERVE);
+    field = aml_field(p40c, AML_BYTE_ACC, AML_NOLOCK, AML_PRESERVE);
     aml_append(field, aml_named_field("PRQ0", 8));
     aml_append(field, aml_named_field("PRQ1", 8));
     aml_append(field, aml_named_field("PRQ2", 8));

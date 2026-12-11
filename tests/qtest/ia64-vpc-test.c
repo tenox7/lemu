@@ -1,6 +1,8 @@
 /*
  * IA-64 virtual platform machine tests
  *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -586,13 +588,13 @@ static void assert_ati_model_int10_rom(const char *args, uint16_t device)
 
 static void test_int10_rv100_rom(void)
 {
-    assert_ati_model_int10_rom("-vga ati -global ati-vga.model=rv100",
+    assert_ati_model_int10_rom("-vga radeon -global radeon.model=rv100",
                                IA64_ATI_RV100_DEVICE_ID);
 }
 
 static void test_int10_es1000_rom(void)
 {
-    assert_ati_model_int10_rom("-vga ati -global ati-vga.model=es1000",
+    assert_ati_model_int10_rom("-vga radeon -global radeon.model=es1000",
                                IA64_ATI_ES1000_DEVICE_ID);
 }
 
@@ -1012,6 +1014,11 @@ static void test_int10_vbe_invalid_properties(void)
                            "not addressable through the IA-64 framebuffer");
     assert_vga_start_fails("ati-vga.x-linear-aper-size=100663296",
                            "must be a power of two");
+    /* ati-vga is the Rage 128 only; the R100 Radeons are the radeon device */
+    assert_vga_start_fails("ati-vga.model=rv100", "is the radeon device now");
+    assert_vga_start_fails("ati-vga.model=es1000", "is the radeon device now");
+    assert_vga_start_fails("ati-vga.x-device-id=0x5157",
+                           "is the radeon device now");
 
     /* Use a complete property set for validation that happens after realize. */
     const char *argv[] = {
@@ -2012,7 +2019,8 @@ static void test_pci_default_layout(void)
 
 static void test_pci_es1000_model(void)
 {
-    QTestState *qts = ia64_vpc_start("-vga ati -global ati-vga.model=es1000");
+    QTestState *qts =
+        ia64_vpc_start("-vga radeon -global radeon.model=es1000");
     QGenericPCIBus gbus;
     QPCIDevice *vga;
     uint32_t saved_bar;
@@ -2083,7 +2091,7 @@ static void test_pci_es1000_model(void)
 
 static void test_pci_rv100_model(void)
 {
-    QTestState *qts = ia64_vpc_start("-vga ati -global ati-vga.model=rv100");
+    QTestState *qts = ia64_vpc_start("-vga radeon -global radeon.model=rv100");
     QGenericPCIBus gbus;
     QPCIDevice *vga;
     uint32_t saved_bar;

@@ -21,3 +21,4 @@ GTAGS
 *.swp
 *.patch
 *.gcov
+/pc-bios/ati-mac-*.rom

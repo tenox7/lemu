@@ -1,3 +1,7 @@
+/*
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ */
+
 #include "qemu/osdep.h"
 #include "hw/core/qdev-properties.h"
 #include "qapi/error.h"
@@ -992,6 +996,42 @@ static GPtrArray *global_props(void)
 void qdev_prop_register_global(GlobalProperty *prop)
 {
     g_ptr_array_add(global_props(), prop);
+}
+
+/*
+ * The -global settings of one device type also for another that took over
+ * its job (LEMU: ati-vga's Radeons are the radeon device now). A setting
+ * already given for the new type stays as it is.
+ */
+void qdev_prop_alias_globals(const char *from, const char *to)
+{
+    GPtrArray *props = global_props();
+    guint i, j, len = props->len;
+
+    for (i = 0; i < len; i++) {
+        GlobalProperty *p = g_ptr_array_index(props, i);
+        GlobalProperty *g;
+        bool given = false;
+
+        if (strcmp(p->driver, from)) {
+            continue;
+        }
+        for (j = 0; j < props->len && !given; j++) {
+            g = g_ptr_array_index(props, j);
+            given = !strcmp(g->driver, to) && !strcmp(g->property, p->property);
+        }
+        /* it is used, by the device it now goes to */
+        p->used = true;
+        if (given) {
+            continue;
+        }
+        g = g_new0(GlobalProperty, 1);
+        g->driver = to;
+        g->property = p->property;
+        g->value = p->value;
+        g->optional = p->optional;
+        g_ptr_array_add(props, g);
+    }
 }
 
 const GlobalProperty *qdev_find_global_prop(Object *obj,

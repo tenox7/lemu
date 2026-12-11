@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # HP-UX 11i v3 (B.11.31) on an HP A400 (PA-8700) with a zx1 style system bus adapter
-# (pluto=on): one CPU, 4 GB RAM, an ATI Radeon 7500 PCI graphics card for CDE.
+# (pluto=on): one CPU, 4 GB RAM, an ATI Radeon 7500 PCI graphics card for CDE
+# (the radeon device, model=rv200, the card that HP-UX's gvid driver takes).
 cd "$(dirname "$0")" || exit 1
 case "$(uname -s)-$(uname -m)" in
 Darwin-arm64) q=bin/macos-arm64/qemu-system-hppa ;;
@@ -33,6 +34,6 @@ exec "$q" \
 	-boot c -boot menu=off \
 	-drive if=scsi,bus=0,index=6,file=hpux11v3.qcow2,format=qcow2 \
 	-nic user,model=tulip,hostfwd=tcp:127.0.0.1:11131-10.0.2.15:23 \
-	-device ati-vga,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true$rom \
+	-device radeon,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true$rom \
 	-serial mon:stdio $con \
 	"$@"

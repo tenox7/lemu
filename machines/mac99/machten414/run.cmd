@@ -8,6 +8,7 @@ rem Power MachTen 4.1.4 on Mac OS 9.2.2, Power Mac G4 (mac99): 512 MB RAM, 1024x
 bin\windows-%arch%\qemu-system-ppc.exe ^
  -name "Power MachTen 4.1.4 G4 MAC99" ^
  -M mac99,via=pmu -m 512 ^
+ -vga std -bios openbios-ppc ^
  -g 1024x768x32 ^
  -drive file=machten414.qcow2,format=qcow2,media=disk,if=ide,index=0 ^
  -boot c ^

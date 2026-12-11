@@ -1,6 +1,10 @@
 #ifndef SYSTEM_H
 #define SYSTEM_H
-/* Misc. things related to the system emulator.  */
+/*
+ * Misc. things related to the system emulator.
+ *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ */
 
 #include "qemu/timer.h"
 #include "qemu/notify.h"
@@ -30,7 +34,7 @@ extern int autostart;
 
 typedef enum {
     VGA_NONE, VGA_STD, VGA_CIRRUS, VGA_ATI, VGA_VMWARE, VGA_XENFB, VGA_QXL,
-    VGA_TCX, VGA_CG3, VGA_DEVICE, VGA_VIRTIO, VGA_NVIDIA_QUADRO2,
+    VGA_TCX, VGA_CG3, VGA_DEVICE, VGA_VIRTIO, VGA_NVIDIA_QUADRO2, VGA_RADEON,
     VGA_TYPE_MAX,
 } VGAInterfaceType;
 
