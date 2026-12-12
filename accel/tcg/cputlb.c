@@ -645,6 +645,95 @@ void tlb_flush_page_all_cpus_synced(CPUState *src, vaddr addr)
     tlb_flush_page_by_mmuidx_all_cpus_synced(src, addr, ALL_MMUIDX_BITS);
 }
 
+/*
+ * Invalidate every cached translation whose effective address matches @addr
+ * in the bits set in @mask, wherever it sits in the address space.  A 6xx/7xx
+ * tlbie works this way: it drops the congruence class selected by the middle
+ * bits of the EA - both TLBs, every way of that set - and not the page (other
+ * pages in the same set go with it) nor the whole TLB.
+ *
+ * @mask must be non-zero and must not overlap the page offset, so that a
+ * matching entry covers the whole class.
+ *
+ * Called with tlb_c.lock held.
+ */
+static void tlb_flush_class_locked(CPUState *cpu, int midx, vaddr addr,
+                                   vaddr mask)
+{
+    CPUTLBDesc *d = &cpu->neg.tlb.d[midx];
+    CPUTLBDescFast *f = cpu_tlb_fast(cpu, midx);
+    size_t i, n = (f->mask >> CPU_TLB_ENTRY_BITS) + 1;
+
+    for (i = 0; i < n; i++) {
+        if (tlb_flush_entry_mask_locked(&f->table[i], addr, mask)) {
+            tlb_n_used_entries_dec(cpu, midx);
+        }
+    }
+    for (i = 0; i < CPU_VTLB_SIZE; i++) {
+        if (tlb_flush_entry_mask_locked(&d->vtable[i], addr, mask)) {
+            tlb_n_used_entries_dec(cpu, midx);
+        }
+    }
+}
+
+typedef struct {
+    vaddr addr;
+    vaddr mask_a;
+    vaddr mask_b;
+} TLBFlushClassData;
+
+static void tlb_flush_class_async_0(CPUState *cpu, TLBFlushClassData d)
+{
+    int mmu_idx;
+
+    assert_cpu_is_self_or_stopped(cpu);
+
+    qemu_spin_lock(&cpu->neg.tlb.c.lock);
+    for (mmu_idx = 0; mmu_idx < NB_MMU_MODES; mmu_idx++) {
+        if (d.mask_a) {
+            tlb_flush_class_locked(cpu, mmu_idx, d.addr, d.mask_a);
+        }
+        if (d.mask_b) {
+            tlb_flush_class_locked(cpu, mmu_idx, d.addr, d.mask_b);
+        }
+    }
+    qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+
+    tb_jmp_cache_clear_page(cpu, d.addr);
+}
+
+static void tlb_flush_class_async_1(CPUState *cpu, run_on_cpu_data data)
+{
+    TLBFlushClassData *d = data.host_ptr;
+
+    tlb_flush_class_async_0(cpu, *d);
+    g_free(d);
+}
+
+void tlb_flush_page_class_all_cpus_synced(CPUState *src_cpu, vaddr addr,
+                                          vaddr mask_a, vaddr mask_b)
+{
+    CPUState *dst_cpu;
+    TLBFlushClassData *d;
+
+    assert_cpu_is_self_or_stopped(src_cpu);
+    addr &= TARGET_PAGE_MASK;
+
+    CPU_FOREACH(dst_cpu) {
+        d = g_new(TLBFlushClassData, 1);
+        d->addr = addr;
+        d->mask_a = mask_a;
+        d->mask_b = mask_b;
+        if (dst_cpu == src_cpu) {
+            async_safe_run_on_cpu(dst_cpu, tlb_flush_class_async_1,
+                                  RUN_ON_CPU_HOST_PTR(d));
+        } else {
+            async_run_on_cpu(dst_cpu, tlb_flush_class_async_1,
+                             RUN_ON_CPU_HOST_PTR(d));
+        }
+    }
+}
+
 /* Return true if the entire tlb was flushed. */
 static bool tlb_flush_range_locked(CPUState *cpu, int midx,
                                    vaddr addr, vaddr len,
@@ -1330,7 +1419,16 @@ static bool victim_tlb_hit(CPUState *cpu, size_t mmu_idx, size_t index,
         CPUTLBEntry *vtlb = &cpu->neg.tlb.d[mmu_idx].vtable[vidx];
         uint64_t cmp = tlb_read_idx(vtlb, access_type);
 
-        if (cmp == page) {
+        /*
+         * Match the way the fast path tests a hit: an entry carries flags in
+         * its low bits (TLB_FORCE_SLOW for I/O, TLB_NOTDIRTY for a clean RAM
+         * page), and comparing those against the bare page address never
+         * matched, so such an entry was never rescued here and the page was
+         * re-translated by the MMU on every access. TLB_INVALID_MASK stays
+         * significant: an entry that must re-run the MMU check must not be
+         * promoted as a hit.
+         */
+        if ((cmp & (TARGET_PAGE_MASK | TLB_INVALID_MASK)) == page) {
             /* Found entry in victim tlb, swap tlb and iotlb.  */
             CPUTLBEntry tmptlb, *tlb = &cpu_tlb_fast(cpu, mmu_idx)->table[index];
 

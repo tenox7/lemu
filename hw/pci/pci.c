@@ -2187,6 +2187,12 @@ PCIDevice *pci_vga_new(void)
         return pci_new(-1, "ati-vga");
     case VGA_NVIDIA_QUADRO2:
         return pci_new(-1, "nvidia-quadro2");
+    case VGA_P9100:
+        return pci_new(-1, "p9100");
+    case VGA_S3_V864:
+        return pci_new(-1, "s3-v864");
+    case VGA_S3_TRIO64:
+        return pci_new(-1, "s3-trio64");
     case VGA_QXL:
         return pci_new(-1, "qxl-vga");
     case VGA_STD:
