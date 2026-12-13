@@ -19,6 +19,8 @@
  * The telnet test plays a telnet server: "serial-connect" must answer
  * its options and take the telnet commands out of what it sends, and
  * what is typed must have IAC doubled and a lone CR followed by NUL.
+ * A second server asks for binary mode both ways, as QEMU's own telnet
+ * server does: then a typed CR goes alone, and a NUL after a CR is text.
  * The bridge's "vm-wait" until port must answer the options of a
  * telnetd that shows its login banner only then, and match expect on
  * the text.
@@ -1200,6 +1202,7 @@ static void test_serial_run_cancel(void)
 #define TN_SB      "\xfa"
 #define TN_NOP     "\xf1"
 #define TN_SE      "\xf0"
+#define TN_BINARY  "\x00"
 #define TN_ECHO    "\x01"
 #define TN_SGA     "\x03"
 #define TN_TTYPE   "\x18"
@@ -1273,6 +1276,9 @@ static int telnet_accept(int lfd)
     return fd;
 }
 
+/* What the second server sends after its options, NUL and all */
+#define TN_TEXT2 "again\r\0\r\nlogin: "
+
 /* String literals, with the NULs in them */
 #define TN_SEND(fd, s) telnet_send(fd, s, sizeof(s) - 1)
 #define TN_EXPECT(ts, fd, what, s) telnet_expect(ts, fd, what, s, sizeof(s) - 1)
@@ -1311,9 +1317,23 @@ static gpointer telnet_server(gpointer opaque)
     TN_SEND(fd, "bye\r\n");
     close(fd);
 
-    /* the second session ends from the client's side */
+    /*
+     * The second session: what QEMU's -serial telnet: server asks.  In
+     * binary mode a NUL after a CR is text, and a typed CR goes alone.
+     * It ends from the client's side.
+     */
     fd = telnet_accept(ts->fd);
-    TN_SEND(fd, "again\r\nlogin: ");
+    TN_SEND(fd, TN_IAC TN_WILL TN_ECHO TN_IAC TN_WILL TN_SGA
+                TN_IAC TN_WILL TN_BINARY TN_IAC TN_DO TN_BINARY);
+    if (!TN_EXPECT(ts, fd, "binary answers",
+                   TN_IAC TN_DO TN_ECHO TN_IAC TN_DO TN_SGA
+                   TN_IAC TN_DO TN_BINARY TN_IAC TN_WILL TN_BINARY)) {
+        goto out;
+    }
+    TN_SEND(fd, TN_TEXT2);
+    if (!TN_EXPECT(ts, fd, "a bare CR", "root\rx\r\n")) {
+        goto out;
+    }
     if (recv(fd, &c, 1, 0) != 0) {
         ts->failed = g_strdup("serial-connect close left the session open");
     }
@@ -1413,7 +1433,7 @@ static void test_serial_telnet(void)
     g_autofree char *ports = NULL;
     g_autofree char *want = NULL;
     QDict *args, *ret;
-    gint64 start;
+    gint64 start, mark;
     int port1, port2;
 
     ts.fd = telnet_listen(&ts.port, true);
@@ -1459,11 +1479,28 @@ static void test_serial_telnet(void)
     ret = telnet_ok(qts, "serial-read", args);
     telnet_summary(ret, "line1\r\na\rb\xef\xbf\xbd" "c\r\nlogin: bye\r\n");
 
-    /* a new session on the same port, then closed from here */
+    /*
+     * A new session on the same port, in binary mode: the NUL after the
+     * CR is kept, a lone CR is typed without one.  Then closed from here.
+     */
     ret = telnet_ok(qts, "serial-connect",
                     telnet_args("address", addr, NULL, NULL));
     g_assert_cmpstr(qdict_get_str(ret, "port"), ==, "telnet0");
+    mark = qdict_get_int(ret, "cursor");
     telnet_summary(ret, "again");
+    args = telnet_args("port", "telnet0", "pattern", "login: $");
+    qdict_put_int(args, "cursor", mark);
+    ret = telnet_ok(qts, "serial-expect", args);
+    g_assert(qdict_get_bool(ret, "matched"));
+    g_assert_cmpint(qdict_get_int(ret, "cursor") - mark, ==,
+                    sizeof(TN_TEXT2) - 1);
+    qobject_unref(ret);
+    qobject_unref(telnet_ok(qts, "serial-write",
+                            telnet_args("port", "telnet0", "text",
+                                        "root\\r")));
+    qobject_unref(telnet_ok(qts, "serial-write",
+                            telnet_args("port", "telnet0", "text",
+                                        "x\\r\\n")));
     args = telnet_args("address", addr, NULL, NULL);
     qdict_put_bool(args, "close", true);
     telnet_summary(telnet_ok(qts, "serial-connect", args),

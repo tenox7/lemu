@@ -441,7 +441,10 @@ static bool coroutine_fn mcp_serial_send(McpSerialPort *port,
         }
         n = delay ? 1 : MIN(n, data->len - pos);
         if (port->telnet) {
-            /* the byte after: CR LF goes as it is, a lone CR as CR NUL */
+            /*
+             * the byte after: CR LF goes as it is, a lone CR as CR NUL
+             * (alone in binary mode)
+             */
             mcp_telnet_write(port->telnet, buf, n,
                              pos + n < data->len ? buf[n] : -1);
         } else {

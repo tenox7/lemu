@@ -220,7 +220,9 @@ enum {
     T_DONT = 254, T_IAC = MCP_TELNET_IAC,
 };
 
-enum { OPT_ECHO = 1, OPT_SGA = 3, OPT_TTYPE = 24 };
+enum {
+    OPT_BINARY = MCP_TELNET_BINARY, OPT_ECHO = 1, OPT_SGA = 3, OPT_TTYPE = 24
+};
 enum { TTYPE_IS = 0, TTYPE_SEND = 1 };
 
 enum { RX_DATA, RX_CR, RX_IAC, RX_OPT, RX_SB, RX_SB_IAC };
@@ -248,7 +250,8 @@ static void mcp_telnet_option(McpTelnetRx *rx, uint8_t cmd, uint8_t opt,
     switch (cmd) {
     case T_DO:
         if (!rx->us[opt]) {
-            rx->us[opt] = opt == OPT_TTYPE || opt == OPT_SGA;
+            rx->us[opt] = opt == OPT_TTYPE || opt == OPT_SGA ||
+                          opt == OPT_BINARY;
             mcp_telnet_reply(reply, rx->us[opt] ? T_WILL : T_WONT, opt);
         }
         break;
@@ -260,7 +263,8 @@ static void mcp_telnet_option(McpTelnetRx *rx, uint8_t cmd, uint8_t opt,
         break;
     case T_WILL:
         if (!rx->him[opt]) {
-            rx->him[opt] = opt == OPT_ECHO || opt == OPT_SGA;
+            rx->him[opt] = opt == OPT_ECHO || opt == OPT_SGA ||
+                           opt == OPT_BINARY;
             mcp_telnet_reply(reply, rx->him[opt] ? T_DO : T_DONT, opt);
         }
         break;
@@ -306,8 +310,8 @@ size_t mcp_telnet_rx(McpTelnetRx *rx, const uint8_t *buf, size_t len,
                 break;
             }
             text[n++] = c;
-            if (c == '\r') {
-                rx->state = RX_CR;
+            if (c == '\r' && !rx->him[OPT_BINARY]) {
+                rx->state = RX_CR;      /* in binary mode, a NUL is text */
             }
             break;
         case RX_IAC:
