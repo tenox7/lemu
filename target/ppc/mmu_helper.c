@@ -225,7 +225,6 @@ void HELPER(store_ibatl)(CPUPPCState *env, uint32_t nr, target_ulong value)
 void HELPER(store_dbatu)(CPUPPCState *env, uint32_t nr, target_ulong value)
 {
     target_ulong mask;
-
     dump_store_bat(env, 'D', 0, nr, value);
     if (env->DBAT[0][nr] != value) {
         /*
@@ -382,12 +381,23 @@ void ppc_tlb_invalidate_one(CPUPPCState *env, target_ulong addr)
     }
     case POWERPC_MMU_32B:
         /*
-         * Actual CPUs invalidate entire congruence classes based on
-         * the geometry of their TLBs and some OSes take that into
-         * account, we just mark the TLB to be flushed later (context
-         * synchronizing event or sync instruction on 32-bit).
+         * A 6xx/7xx tlbie invalidates the congruence class of the addressed
+         * page - both the instruction and data TLBs, every way of the set the
+         * EA indexes - and nothing else. QEMU's hash32 TLB is a flat page
+         * cache, so the class has to be found by comparing the index bits of
+         * every cached EA.
+         *
+         * The index depends on the part: a 603e uses EA[15-19], a 604e
+         * EA[14-19], while the 60x boot code (and QEMU's own 6xx software
+         * TLB) assume EA[16-12]. Flushing the union of two ranges is a
+         * superset of each of those, so no guest can keep a stale entry that
+         * its part would have dropped, and a guest that clears its TLB by
+         * sweeping tlbie over consecutive pages (32 or 64 of them) still ends
+         * up with nothing cached, as on the hardware. Flushing the whole TLB
+         * instead, as before, also dropped classes the guest never named.
          */
-        env->tlb_need_flush |= TLB_NEED_LOCAL_FLUSH;
+        tlb_flush_page_class_all_cpus_synced(env_cpu(env), addr,
+                                             0x0001f000, 0x000f8000);
         break;
     default:
         /* Should never reach here with other MMU models */

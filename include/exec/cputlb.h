@@ -116,6 +116,25 @@ void tlb_flush_page(CPUState *cpu, vaddr addr);
 void tlb_flush_page_all_cpus_synced(CPUState *src, vaddr addr);
 
 /**
+ * tlb_flush_page_class_all_cpus_synced:
+ * @src_cpu: src CPU of the flush
+ * @addr: effective address whose congruence class is invalidated
+ * @mask_a: bits of the effective address that select the class
+ * @mask_b: second set of class bits, or 0 (a CPU may have more than one
+ *          plausible set geometry; both are flushed)
+ *
+ * Flush every cached translation, for all MMU indexes and on all CPUs,
+ * whose effective address matches @addr in the bits set in either mask.
+ * This models a CPU whose TLB-invalidate-entry instruction drops a
+ * congruence class rather than a single page (6xx/7xx tlbie).
+ *
+ * When this function returns, no CPUs will subsequently perform
+ * translations using the flushed entries.
+ */
+void tlb_flush_page_class_all_cpus_synced(CPUState *src_cpu, vaddr addr,
+                                          vaddr mask_a, vaddr mask_b);
+
+/**
  * tlb_flush:
  * @cpu: CPU whose TLB should be flushed
  *
@@ -253,6 +272,12 @@ static inline void tlb_flush_page(CPUState *cpu, vaddr addr)
 {
 }
 static inline void tlb_flush_page_all_cpus_synced(CPUState *src, vaddr addr)
+{
+}
+static inline void tlb_flush_page_class_all_cpus_synced(CPUState *src_cpu,
+                                                        vaddr addr,
+                                                        vaddr mask_a,
+                                                        vaddr mask_b)
 {
 }
 static inline void tlb_flush(CPUState *cpu)

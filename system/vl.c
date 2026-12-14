@@ -1004,6 +1004,21 @@ static const VGAInterfaceInfo vga_interfaces[VGA_TYPE_MAX] = {
         .name = "NVIDIA Quadro2 Pro",
         .class_names = { "nvidia-quadro2" },
     },
+    [VGA_P9100] = {
+        .opt_name = "p9100",
+        .name = "Weitek P9100",
+        .class_names = { "p9100" },
+    },
+    [VGA_S3_V864] = {
+        .opt_name = "s3-v864",
+        .name = "S3 Vision864",
+        .class_names = { "s3-v864" },
+    },
+    [VGA_S3_TRIO64] = {
+        .opt_name = "s3-trio64",
+        .name = "S3 Trio64V+",
+        .class_names = { "s3-trio64" },
+    },
     [VGA_VMWARE] = {
         .opt_name = "vmware",
         .name = "VMWare SVGA",
