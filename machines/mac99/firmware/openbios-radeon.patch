@@ -1,0 +1,905 @@
+diff -ruN -x obj-ppc -x build.err -x config-host.mak -x '*.orig' ob.orig/arch/ppc/qemu/init.c ob/arch/ppc/qemu/init.c
+--- ob.orig/arch/ppc/qemu/init.c	2026-07-04 20:02:42.000000000 +0100
++++ ob/arch/ppc/qemu/init.c	2026-12-01 13:21:42.657885992 +0000
+@@ -12,6 +12,7 @@
+  *   based on mol/init.c:
+  *
+  *   Copyright (C) 1999, 2000, 2001, 2002, 2003, 2004 Samuel & David Rydh
++ *   Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+  *      (samuel@ibrium.se, dary@lindesign.se)
+  *
+  *   This program is free software; you can redistribute it and/or
+@@ -142,12 +143,12 @@
+         .cfg_len = 0x02000000,
+         .host_pci_base = 0x0,
+         .pci_mem_base = 0x80000000,
+-        .mem_len = 0x10000000,
++        .mem_len = 0x20000000,
+         .io_base = 0xf2000000,
+         .io_len = 0x00800000,
+         .host_ranges = {
+             { .type = IO_SPACE, .parentaddr = 0, .childaddr = 0xf2000000, .len = 0x00800000 },
+-            { .type = MEMORY_SPACE_32, .parentaddr = 0x80000000, .childaddr = 0x80000000, .len = 0x10000000 },
++            { .type = MEMORY_SPACE_32, .parentaddr = 0x80000000, .childaddr = 0x80000000, .len = 0x20000000 },
+             { .type = 0, .parentaddr = 0, .childaddr = 0, .len = 0 }
+          },
+         .irqs = { 0x1b, 0x1c, 0x1d, 0x1e }
+diff -ruN -x obj-ppc -x build.err -x config-host.mak -x '*.orig' ob.orig/drivers/pci.c ob/drivers/pci.c
+--- ob.orig/drivers/pci.c	2026-07-04 20:02:42.000000000 +0100
++++ ob/drivers/pci.c	2026-12-01 13:21:51.683911682 +0000
+@@ -8,6 +8,7 @@
+  *   (C) 2005 Ed Schouten <ed@fxq.nl>
+  *
+  *   Some parts from OpenHackWare-0.4, Copyright (c) 2004-2005 Jocelyn Mayer
++ *   Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+  *
+  *   This program is free software; you can redistribute it and/or
+  *   modify it under the terms of the GNU General Public License
+@@ -454,12 +455,133 @@
+     call_parent_method("dma-sync");
+ }
+ 
++/*
++ * The map-in, map-out and config-* methods of IEEE 1275's PCI binding,
++ * which the FCode of plug-in cards calls on its parent.
++ */
++
++/* ( phys.lo phys.mid phys.hi size -- virt ) */
++static void
++ob_pci_std_map_in(int *idx)
++{
++	uint32_t hi, lo, bar, base;
++	ucell size;
++	phys_addr_t phys;
++	pci_addr dev;
++	int reg, space;
++
++	size = POP();
++	hi = POP();
++	POP();
++	lo = POP();
++
++	space = (hi >> 24) & 3;
++	if (!(hi & IS_NOT_RELOCATABLE) && (hi & 0xff)) {
++		/* relocatable: an offset into the BAR that phys.hi names */
++		dev = PCI_ADDR(PCI_BUS(hi), PCI_DEV(hi), PCI_FN(hi));
++		reg = hi & 0xff;
++		bar = pci_config_read32(dev, reg);
++		if (reg == PCI_ROM_ADDRESS || reg == PCI_ROM_ADDRESS1) {
++			base = bar & ~0x7ff;
++			pci_config_write32(dev, reg, bar | PCI_ROM_ADDRESS_ENABLE);
++		} else if (space == IO_SPACE) {
++			base = bar & ~0x3;
++		} else {
++			base = bar & ~0xf;
++		}
++		/*
++		 * The spec has phys.lo as an offset into the BAR, but the
++		 * FCode of Apple's cards passes the address from
++		 * assigned-addresses, as Apple's map-in takes it.
++		 */
++		if (lo < base) {
++			lo += base;
++		}
++		pci_config_write16(dev, PCI_COMMAND,
++				   pci_config_read16(dev, PCI_COMMAND) |
++				   (space == IO_SPACE ? PCI_COMMAND_IO :
++				    PCI_COMMAND_MEMORY));
++	}
++
++	phys = pci_bus_addr_to_host_addr(space == IO_SPACE ? IO_SPACE :
++					 MEMORY_SPACE_32, lo);
++#if defined(CONFIG_OFMEM)
++	/* one to one, as ob_pci_map does; a second map-in maps it again */
++	ofmem_claim_phys(phys & PAGE_MASK,
++			 ((phys & ~PAGE_MASK) + size + PAGE_SIZE - 1) & PAGE_MASK, 0);
++	ofmem_claim_virt(phys & PAGE_MASK,
++			 ((phys & ~PAGE_MASK) + size + PAGE_SIZE - 1) & PAGE_MASK, 0);
++	ofmem_map(phys & PAGE_MASK, phys & PAGE_MASK,
++		  ((phys & ~PAGE_MASK) + size + PAGE_SIZE - 1) & PAGE_MASK,
++		  ofmem_arch_io_translation_mode(phys));
++#endif
++	PUSH(phys);
++}
++
++/* ( virt size -- ) */
++static void
++ob_pci_std_map_out(int *idx)
++{
++	/* the one to one mapping stays */
++	POP();
++	POP();
++}
++
++/* ( config-addr -- data ) */
++static void ob_pci_config_b_fetch(int *idx)
++{
++	uint32_t a = POP();
++	PUSH(pci_config_read8(PCI_ADDR(PCI_BUS(a), PCI_DEV(a), PCI_FN(a)), a & 0xff));
++}
++
++static void ob_pci_config_w_fetch(int *idx)
++{
++	uint32_t a = POP();
++	PUSH(pci_config_read16(PCI_ADDR(PCI_BUS(a), PCI_DEV(a), PCI_FN(a)), a & 0xff));
++}
++
++static void ob_pci_config_l_fetch(int *idx)
++{
++	uint32_t a = POP();
++	PUSH(pci_config_read32(PCI_ADDR(PCI_BUS(a), PCI_DEV(a), PCI_FN(a)), a & 0xff));
++}
++
++/* ( data config-addr -- ) */
++static void ob_pci_config_b_store(int *idx)
++{
++	uint32_t a = POP();
++	pci_config_write8(PCI_ADDR(PCI_BUS(a), PCI_DEV(a), PCI_FN(a)), a & 0xff, POP());
++}
++
++static void ob_pci_config_w_store(int *idx)
++{
++	uint32_t a = POP();
++	pci_config_write16(PCI_ADDR(PCI_BUS(a), PCI_DEV(a), PCI_FN(a)), a & 0xff, POP());
++}
++
++static void ob_pci_config_l_store(int *idx)
++{
++	uint32_t a = POP();
++	pci_config_write32(PCI_ADDR(PCI_BUS(a), PCI_DEV(a), PCI_FN(a)), a & 0xff, POP());
++}
++
++#define PCI_STD_METHODS \
++	{ "map-in",		ob_pci_std_map_in	}, \
++	{ "map-out",		ob_pci_std_map_out	}, \
++	{ "config-b@",		ob_pci_config_b_fetch	}, \
++	{ "config-w@",		ob_pci_config_w_fetch	}, \
++	{ "config-l@",		ob_pci_config_l_fetch	}, \
++	{ "config-b!",		ob_pci_config_b_store	}, \
++	{ "config-w!",		ob_pci_config_w_store	}, \
++	{ "config-l!",		ob_pci_config_l_store	},
++
+ NODE_METHODS(ob_pci_bus_node) = {
+ 	{ "open",		ob_pci_open		},
+ 	{ "close",		ob_pci_close		},
+ 	{ "decode-unit",	ob_pci_decode_unit	},
+ 	{ "encode-unit",	ob_pci_encode_unit	},
+ 	{ "pci-map-in",		ob_pci_bus_map_in	},
++	PCI_STD_METHODS
+ 	{ "dma-alloc",		ob_pci_dma_alloc	},
+ 	{ "dma-free",		ob_pci_dma_free		},
+ 	{ "dma-map-in",		ob_pci_dma_map_in	},
+@@ -482,6 +604,7 @@
+ 	{ "decode-unit",	ob_pci_decode_unit	},
+ 	{ "encode-unit",	ob_pci_encode_unit	},
+ 	{ "pci-map-in",		ob_pci_bridge_map_in	},
++	PCI_STD_METHODS
+ 	{ "dma-alloc",		ob_pci_dma_alloc	},
+ 	{ "dma-free",		ob_pci_dma_free		},
+ 	{ "dma-map-in",		ob_pci_dma_map_in	},
+@@ -1053,6 +1176,517 @@
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_PPC
++/*
++ * The Open Firmware FCode image of a PCI option ROM: the image of code
++ * type 1 in the chain of images, or 0 when the ROM has none.
++ */
++static unsigned long pci_rom_fcode(unsigned long rom, uint32_t rom_size)
++{
++    unsigned long img = rom;
++
++    while (img + 0x1c <= rom + rom_size) {
++        const uint8_t *p = (const uint8_t *)img;
++        const uint8_t *pcir;
++        uint32_t len;
++
++        if (p[0] != 0x55 || p[1] != 0xaa) {
++            return 0;
++        }
++        pcir = p + (p[0x18] | p[0x19] << 8);
++        if ((unsigned long)pcir + 0x18 > rom + rom_size ||
++            pcir[0] != 'P' || pcir[1] != 'C' || pcir[2] != 'I' ||
++            pcir[3] != 'R') {
++            return 0;
++        }
++        if (pcir[0x14] == 1) {
++            /* the FCode starts where bytes 2 and 3 of the header say */
++            return img + (p[2] | p[3] << 8);
++        }
++        len = (pcir[0x10] | pcir[0x11] << 8) * 512;
++        if (pcir[0x15] & 0x80 || !len) {
++            return 0;
++        }
++        img += len;
++    }
++    return 0;
++}
++#endif
++
++#ifdef CONFIG_PPC
++static void radeon_set_str(phandle_t ph, const char *name, const char *str)
++{
++    set_property(ph, name, str, strlen(str) + 1);
++}
++
++static ucell radeon_value(const char *word)
++{
++    feval(word);
++    return POP();
++}
++
++/*
++ * DDC through GPIO_VGA_DDC (0x60): bit 0 drives data and bit 1 the clock
++ * low while bits 16 and 17 enable them; bits 8 and 9 read the lines.
++ */
++#define RADEON_DDC 0x60
++
++static void radeon_ddc_set(unsigned long mmio, int scl, int sda)
++{
++    uint32_t v = (scl ? 0 : 1u << 17) | (sda ? 0 : 1u << 16);
++
++    out_le32((volatile uint32_t *)(mmio + RADEON_DDC), v);
++}
++
++static int radeon_ddc_sda(unsigned long mmio)
++{
++    return !!(in_le32((volatile uint32_t *)(mmio + RADEON_DDC)) & (1u << 8));
++}
++
++static int radeon_ddc_byte(unsigned long mmio, int out, int ack)
++{
++    int i, in = 0;
++
++    for (i = 7; i >= 0; i--) {
++        int bit = out < 0 ? 1 : (out >> i) & 1;
++
++        radeon_ddc_set(mmio, 0, bit);
++        radeon_ddc_set(mmio, 1, bit);
++        in = in << 1 | radeon_ddc_sda(mmio);
++        radeon_ddc_set(mmio, 0, bit);
++    }
++    /* the acknowledge bit: ours when reading, the slave's when writing */
++    radeon_ddc_set(mmio, 0, out < 0 ? !ack : 1);
++    radeon_ddc_set(mmio, 1, out < 0 ? !ack : 1);
++    if (out >= 0) {
++        ack = !radeon_ddc_sda(mmio);
++    }
++    radeon_ddc_set(mmio, 0, out < 0 ? !ack : 1);
++    return out < 0 ? in : ack;
++}
++
++/* the 128 bytes of EDID of the monitor at 0x50, or 0 */
++static int radeon_read_edid(unsigned long mmio, uint8_t *edid)
++{
++    int i, ok;
++
++    radeon_ddc_set(mmio, 1, 1);
++    radeon_ddc_set(mmio, 1, 0);                 /* start */
++    ok = radeon_ddc_byte(mmio, 0xa0, 0) && radeon_ddc_byte(mmio, 0, 0);
++    radeon_ddc_set(mmio, 0, 1);
++    radeon_ddc_set(mmio, 1, 1);
++    radeon_ddc_set(mmio, 1, 0);                 /* repeated start */
++    ok = ok && radeon_ddc_byte(mmio, 0xa1, 0);
++    for (i = 0; ok && i < 128; i++) {
++        edid[i] = radeon_ddc_byte(mmio, -1, i < 127);
++    }
++    radeon_ddc_set(mmio, 0, 0);
++    radeon_ddc_set(mmio, 1, 0);
++    radeon_ddc_set(mmio, 1, 1);                 /* stop */
++    out_le32((volatile uint32_t *)(mmio + RADEON_DDC), 0);
++    return ok && edid[0] == 0 && edid[1] == 0xff && edid[7] == 0;
++}
++
++/*
++ * A Radeon whose ROM has no FCode (the PC BIOS that QEMU loads by
++ * default): the nodes and properties that Apple's FCode makes, so that
++ * the ATI drivers of Mac OS X find the card as on a Mac, and a console on
++ * the first head in the mode QEMU asks for (-g), set through the VBE
++ * registers of the card's VGA core.
++ */
++static void radeon_no_fcode(const pci_config_t *config,
++                            const radeon_family_t *fam)
++{
++    phandle_t parent = get_cur_dev(), ph;
++    unsigned long mmio, fb;
++    uint32_t memsize, w, h, d, rb;
++    int heads = fam->parent ? 2 : 1, i;
++    char buf[256];
++    uint8_t edid[128];
++    int has_edid;
++
++    mmio = ob_pci_map(config->assigned[2], config->sizes[2]);
++    memsize = in_le32((volatile uint32_t *)(mmio + 0xf8)); /* CONFIG_MEMSIZE */
++    fb = ob_pci_map(config->assigned[0], 0x1000000);
++    has_edid = radeon_read_edid(mmio, edid);
++
++    setup_video();
++    w = radeon_value("openbios-video-width");
++    h = radeon_value("openbios-video-height");
++    d = radeon_value("depth-bits");
++    rb = radeon_value("line-bytes");
++
++    /* the mode, through the Bochs VBE registers of the VGA core */
++    outw(4, 0x1ce); outw(0, 0x1d0);
++    outw(1, 0x1ce); outw(w, 0x1d0);
++    outw(2, 0x1ce); outw(h, 0x1d0);
++    outw(3, 0x1ce); outw(d, 0x1d0);
++    outw(4, 0x1ce); outw(0x41, 0x1d0);          /* on, linear frame buffer */
++    inb(0x3da);
++    outb(0x20, 0x3c0);                          /* the display on */
++
++    push_str(fam->parent ? fam->parent : fam->head);
++    fword("device-name");
++    radeon_set_str(parent, "model", fam->model);
++    set_int_property(parent, "VRAM,totalsize", memsize);
++    set_int_property(parent, "ATY,RefCLK", 27000);  /* 27 MHz, in kHz */
++    set_int_property(parent, "ATY,MCLK", 200001);
++    set_int_property(parent, "ATY,SCLK", 250000);
++    set_int_property(parent, "ATY,Flags", 0xa4);
++    radeon_set_str(parent, "ATY,Rom#", "LEMU");
++    radeon_set_str(parent, "ATY,Card#", "LEMU");
++    radeon_set_str(parent, "ATY,Fcode", "LEMU");
++    if (fam->parent) {
++        radeon_set_str(parent, "device_type", "ATY,DDParent");
++        set_int_property(parent, "#address-cells", 1);
++        set_int_property(parent, "#size-cells", 0);
++        feval("external : decode-unit parse-1hex ; "
++              ": encode-unit ( n -- str len ) "
++              "base @ >r hex (u.) r> base ! ;");
++    }
++
++    for (i = 0; i < heads; i++) {
++        if (fam->parent) {
++            fword("new-device");
++            snprintf(buf, sizeof(buf), "%s_%c", fam->head, 'A' + i);
++            push_str(buf);
++            fword("device-name");
++            ph = get_cur_dev();
++            radeon_set_str(ph, "compatible", fam->head);
++            set_int_property(ph, "reg", i);
++        } else {
++            ph = parent;
++        }
++        radeon_set_str(ph, "device_type", "display");
++        radeon_set_str(ph, "character-set", "ISO8859-1");
++        radeon_set_str(ph, "display-type", i ? "NONE" : "CRT");
++        if (i == 0 && has_edid) {
++            set_property(ph, "EDID", (char *)edid, sizeof(edid));
++        }
++        if (i == 0) {
++            set_int_property(ph, "width", w);
++            set_int_property(ph, "height", h);
++            set_int_property(ph, "depth", d);
++            set_int_property(ph, "linebytes", rb);
++            set_int_property(ph, "address", fb);
++            feval("external : color! ( r g b index -- ) "
++                  "3c8 ioc! rot 2 >> 3c9 ioc! swap 2 >> 3c9 ioc! "
++                  "2 >> 3c9 ioc! ;");
++            snprintf(buf, sizeof(buf),
++                     ": radeon-install ( -- ) %lx to frame-buffer-adr "
++                     "default-font set-font "
++                     "openbios-video-width openbios-video-height "
++                     "over char-width / over char-height / fb8-install ; "
++                     "['] radeon-install is-install", fb);
++            feval(buf);
++        }
++        if (fam->parent) {
++            fword("finish-device");
++        }
++    }
++}
++#endif
++
++#ifdef CONFIG_PPC
++/*
++ * ATI Rage 128 registers (little endian, in the BAR 2 aperture) that the
++ * firmware sets for its console
++ */
++#define R128_CRTC_GEN_CNTL      0x050
++#define R128_CRTC_EXT_CNTL      0x054
++#define R128_DAC_CNTL           0x058
++#define R128_GPIO_MONID         0x068
++#define R128_PALETTE_INDEX      0x0b0
++#define R128_PALETTE_DATA       0x0b4
++#define R128_CONFIG_CNTL        0x0e0
++#define R128_CONFIG_MEMSIZE     0x0f8
++#define R128_CRTC_H_TOTAL_DISP  0x200
++#define R128_CRTC_H_SYNC        0x204
++#define R128_CRTC_V_TOTAL_DISP  0x208
++#define R128_CRTC_V_SYNC        0x20c
++#define R128_CRTC_OFFSET        0x224
++#define R128_CRTC_OFFSET_CNTL   0x228
++#define R128_CRTC_PITCH         0x22c
++
++static void r128_out(unsigned long mmio, uint32_t reg, uint32_t val)
++{
++    out_le32((volatile uint32_t *)(mmio + reg), val);
++}
++
++static uint32_t r128_in(unsigned long mmio, uint32_t reg)
++{
++    return in_le32((volatile uint32_t *)(mmio + reg));
++}
++
++/*
++ * DDC through GPIO_MONID: bit 17 drives data and bit 18 the clock low
++ * while bit 25 is set; bit 9 reads the data line.
++ */
++static void r128_ddc_set(unsigned long mmio, int scl, int sda)
++{
++    r128_out(mmio, R128_GPIO_MONID, (1u << 25) | (scl ? 0 : 1u << 18) |
++                                    (sda ? 0 : 1u << 17));
++}
++
++static int r128_ddc_sda(unsigned long mmio)
++{
++    return !!(r128_in(mmio, R128_GPIO_MONID) & (1u << 9));
++}
++
++static int r128_ddc_byte(unsigned long mmio, int out, int ack)
++{
++    int i, in = 0;
++
++    for (i = 7; i >= 0; i--) {
++        int bit = out < 0 ? 1 : (out >> i) & 1;
++
++        r128_ddc_set(mmio, 0, bit);
++        r128_ddc_set(mmio, 1, bit);
++        in = in << 1 | r128_ddc_sda(mmio);
++        r128_ddc_set(mmio, 0, bit);
++    }
++    r128_ddc_set(mmio, 0, out < 0 ? !ack : 1);
++    r128_ddc_set(mmio, 1, out < 0 ? !ack : 1);
++    if (out >= 0) {
++        ack = !r128_ddc_sda(mmio);
++    }
++    r128_ddc_set(mmio, 0, out < 0 ? !ack : 1);
++    return out < 0 ? in : ack;
++}
++
++/* the 128 bytes of EDID of the monitor at 0x50, or 0 */
++static int r128_read_edid(unsigned long mmio, uint8_t *edid)
++{
++    int i, ok;
++
++    r128_ddc_set(mmio, 1, 1);
++    r128_ddc_set(mmio, 1, 0);                   /* start */
++    ok = r128_ddc_byte(mmio, 0xa0, 0) && r128_ddc_byte(mmio, 0, 0);
++    r128_ddc_set(mmio, 0, 1);
++    r128_ddc_set(mmio, 1, 1);
++    r128_ddc_set(mmio, 1, 0);                   /* repeated start */
++    ok = ok && r128_ddc_byte(mmio, 0xa1, 0);
++    for (i = 0; ok && i < 128; i++) {
++        edid[i] = r128_ddc_byte(mmio, -1, i < 127);
++    }
++    r128_ddc_set(mmio, 0, 0);
++    r128_ddc_set(mmio, 1, 0);
++    r128_ddc_set(mmio, 1, 1);                   /* stop */
++    r128_out(mmio, R128_GPIO_MONID, 0);
++    return ok && edid[0] == 0 && edid[1] == 0xff && edid[7] == 0;
++}
++
++/*
++ * The mode of the console through the card's own CRTC, as Apple's FCode
++ * sets it: the VGA core's I/O ports are on the card's bus, which is not
++ * always the one of the firmware's ISA I/O (the AGP bus of mac99). The
++ * aperture swaps bytes, so that the frame buffer is big endian.
++ */
++static void r128_set_mode(unsigned long mmio, uint32_t w, uint32_t h,
++                          uint32_t d, uint32_t rb)
++{
++    uint32_t pix, swap, ht, hs, vt, vs;
++
++    switch (d) {
++    case 15:
++        pix = 3, swap = 1;
++        break;
++    case 16:
++        pix = 4, swap = 1;
++        break;
++    case 24:
++        pix = 5, swap = 0;
++        break;
++    case 32:
++        pix = 6, swap = 2;
++        break;
++    default:
++        pix = 2, swap = 0;
++        break;
++    }
++    /* VESA-like timings: the blanking a quarter of the width */
++    ht = w / 8 + w / 32;
++    hs = w / 8 + 2;
++    vt = h + h / 24;
++    vs = h + 3;
++
++    r128_out(mmio, R128_CRTC_GEN_CNTL, 0);
++    r128_out(mmio, R128_CONFIG_CNTL,
++             (r128_in(mmio, R128_CONFIG_CNTL) & ~0xf) | swap | swap << 2);
++    r128_out(mmio, R128_CRTC_H_TOTAL_DISP, (w / 8 - 1) << 16 | (ht - 1));
++    r128_out(mmio, R128_CRTC_H_SYNC, 12 << 16 | (hs * 8));
++    r128_out(mmio, R128_CRTC_V_TOTAL_DISP, (h - 1) << 16 | (vt - 1));
++    r128_out(mmio, R128_CRTC_V_SYNC, 3 << 16 | vs);
++    r128_out(mmio, R128_CRTC_OFFSET_CNTL, 0);
++    r128_out(mmio, R128_CRTC_OFFSET, 0);
++    r128_out(mmio, R128_CRTC_PITCH, rb / ((d + 7) / 8) / 8);
++    r128_out(mmio, R128_DAC_CNTL, r128_in(mmio, R128_DAC_CNTL) | 1u << 8);
++    /* the CRT on, the VGA core's linear decoding */
++    r128_out(mmio, R128_CRTC_EXT_CNTL, 1u << 15 | 1u << 0);
++    /* extended display mode, the CRTC on */
++    r128_out(mmio, R128_CRTC_GEN_CNTL, 1u << 25 | 1u << 24 | pix << 8);
++}
++
++/*
++ * A Rage 128 Pro whose ROM has no FCode (QEMU's PC BIOS, or no ROM at
++ * all): the node and properties that the FCode of the Rage 128 Pro of
++ * a Power Mac G4 (AGP Graphics) makes, so that Apple's Rage 128 drivers
++ * of Mac OS X find the card as on a Mac, and a console in the mode QEMU
++ * asks for (-g).
++ */
++static void rage128_no_fcode(const pci_config_t *config, unsigned long mmio)
++{
++    phandle_t ph = get_cur_dev();
++    unsigned long fb;
++    uint32_t memsize, w, h, d, rb;
++    char buf[256];
++    uint8_t edid[128];
++    int has_edid;
++
++    memsize = r128_in(mmio, R128_CONFIG_MEMSIZE);
++    fb = ob_pci_map(config->assigned[0], memsize);
++    has_edid = r128_read_edid(mmio, edid);
++
++    setup_video();
++    w = radeon_value("openbios-video-width");
++    h = radeon_value("openbios-video-height");
++    d = radeon_value("depth-bits");
++    rb = radeon_value("line-bytes");
++    r128_set_mode(mmio, w, h, d, rb);
++
++    push_str("ATY,Rage128Ps");
++    fword("device-name");
++    radeon_set_str(ph, "compatible", "ATY,Rage128Ps");
++    radeon_set_str(ph, "model", "ATY,Rage128Pro");
++    radeon_set_str(ph, "device_type", "display");
++    radeon_set_str(ph, "character-set", "ISO8859-1");
++    radeon_set_str(ph, "display-type", "CRT");
++    radeon_set_str(ph, "ATY,Rom#", "LEMU");
++    radeon_set_str(ph, "ATY,Card#", "LEMU");
++    radeon_set_str(ph, "ATY,Fcode", "LEMU");
++    set_int_property(ph, "ATY,Flags", 0);
++    set_int_property(ph, "VRAM,memsize", memsize);
++    if (has_edid) {
++        set_property(ph, "EDID", (char *)edid, sizeof(edid));
++    }
++    set_int_property(ph, "width", w);
++    set_int_property(ph, "height", h);
++    set_int_property(ph, "depth", d);
++    set_int_property(ph, "linebytes", rb);
++    set_int_property(ph, "address", fb);
++
++    /* the palette through PALETTE_INDEX and PALETTE_DATA, 8 bits a gun */
++    snprintf(buf, sizeof(buf),
++             "external : color! ( r g b index -- ) %lx rl! "
++             "rot 10 << rot 8 << or or %lx rl! ;",
++             mmio + R128_PALETTE_INDEX, mmio + R128_PALETTE_DATA);
++    feval(buf);
++    snprintf(buf, sizeof(buf),
++             ": rage128-install ( -- ) %lx to frame-buffer-adr "
++             "default-font set-font "
++             "openbios-video-width openbios-video-height "
++             "over char-width / over char-height / fb8-install ; "
++             "['] rage128-install is-install", fb);
++    feval(buf);
++}
++
++/*
++ * The FCode image of the card's PCI ROM, run as the Open Firmware of a
++ * Power Macintosh does: 1 when the ROM had one
++ */
++static int pci_run_rom_fcode(const pci_config_t *config)
++{
++    unsigned long rom, fcode;
++    uint32_t bar;
++    pci_addr dev = PCI_ADDR(PCI_BUS(config->dev), PCI_DEV(config->dev),
++                            PCI_FN(config->dev));
++
++    pci_config_write16(dev, PCI_COMMAND,
++                       pci_config_read16(dev, PCI_COMMAND) |
++                       PCI_COMMAND_MEMORY | PCI_COMMAND_IO);
++    if (config->assigned[6] && config->sizes[6] >= 0x40) {
++        bar = pci_config_read32(dev, PCI_ROM_ADDRESS);
++        pci_config_write32(dev, PCI_ROM_ADDRESS,
++                           bar | PCI_ROM_ADDRESS_ENABLE);
++        rom = pci_bus_addr_to_host_addr(MEMORY_SPACE_32,
++                                        config->assigned[6] & ~0x7ff);
++        fcode = pci_rom_fcode(rom, config->sizes[6]);
++        if (fcode) {
++            setup_video();
++            PUSH(fcode);
++            PUSH(1);
++            fword("byte-load");
++            return 1;
++        }
++        pci_config_write32(dev, PCI_ROM_ADDRESS, bar);
++    }
++    return 0;
++}
++#endif
++
++/*
++ * ATI Rage 128 Pro: the FCode of the card's ROM (that of an Apple card,
++ * given with romfile=), or the node Apple's FCode makes and a console.
++ */
++int rage128_config_cb(const pci_config_t *config)
++{
++#ifdef CONFIG_PPC
++    unsigned long mmio;
++
++    /*
++     * The DAC takes 8 bits a gun, as Apple's FCode writes the palette:
++     * the Mac's own firmware sets it so before it runs the card's FCode
++     */
++    mmio = ob_pci_map(config->assigned[2], config->sizes[2]);
++    r128_out(mmio, R128_DAC_CNTL, r128_in(mmio, R128_DAC_CNTL) | 1u << 8);
++    /*
++     * A bus master, as the firmware of a Mac leaves it: Mac OS 9's ATI
++     * drivers never set the bit, yet read the GART table through it.
++     */
++    ob_pci_enable_bus_master(config);
++    if (!pci_run_rom_fcode(config)) {
++        rage128_no_fcode(config, mmio);
++    }
++    return 0;
++#else
++    return vga_config_cb(config);
++#endif
++}
++
++/*
++ * ATI Radeon: run the FCode of the card's ROM, as the Open Firmware of a
++ * Power Macintosh does. Apple's FCode for its ATI cards makes the
++ * ATY,xxxParent node, its ATY,xxx_A and _B display heads with the ATY,*
++ * properties that ATI's drivers read, and the console. Without FCode in
++ * the ROM, radeon_no_fcode() makes the same nodes.
++ */
++int radeon_config_cb(const pci_config_t *config)
++{
++#ifdef CONFIG_PPC
++    pci_addr dev = PCI_ADDR(PCI_BUS(config->dev), PCI_DEV(config->dev),
++                            PCI_FN(config->dev));
++    const pci_dev_t *pci_dev;
++
++    /*
++     * A Mac's firmware leaves its cards bus masters: ATI's Mac OS 9
++     * drivers never set the bit, yet read the GART table and write back
++     * their scratch registers through it.
++     */
++    ob_pci_enable_bus_master(config);
++    if (pci_run_rom_fcode(config)) {
++        return 0;
++    }
++    pci_dev = pci_find_device(PCI_BASE_CLASS_DISPLAY, PCI_SUBCLASS_DISPLAY_VGA,
++                              0, PCI_VENDOR_ID_ATI,
++                              pci_config_read16(dev, PCI_DEVICE_ID));
++    if (pci_dev && pci_dev->private) {
++        radeon_no_fcode(config, pci_dev->private);
++        return 0;
++    }
++#endif
++    return vga_config_cb(config);
++}
++
+ int ebus_config_cb(const pci_config_t *config)
+ {
+ #ifdef CONFIG_DRIVER_EBUS
+diff -ruN -x obj-ppc -x build.err -x config-host.mak -x '*.orig' ob.orig/drivers/pci_database.c ob/drivers/pci_database.c
+--- ob.orig/drivers/pci_database.c	2026-07-04 20:02:42.000000000 +0100
++++ ob/drivers/pci_database.c	2026-12-01 13:21:42.658591029 +0000
+@@ -1,3 +1,7 @@
++/*
++ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
++ */
++
+ #include "config.h"
+ #include "libopenbios/bindings.h"
+ #include "drivers/pci.h"
+@@ -238,16 +242,76 @@
+     },
+ };
+ 
++/*
++ * The ATI Radeons of the R100 and R200 generations. radeon_config_cb runs
++ * the Open Firmware FCode of the card's ROM, as a Mac does, or gives the
++ * card the nodes that Apple's FCode makes when the ROM has none.
++ */
++static const radeon_family_t radeon_families[] = {
++    { NULL, "ATY,RADEONp", "ATY,RADEONp" },                 /* R100 */
++    { "ATY,RV100Parent", "ATY,RV100ad", "ATY,RV100" },       /* RV100 */
++    { "ATY,BlueStoneParent", "ATY,BlueStone", "ATY,RV200" }, /* RV200 */
++    { "ATY,R200Parent", "ATY,R200i", "ATY,R200" },           /* R200 */
++    { "ATY,Radeon9000iParent", "ATY,Radeon9000i", "ATY,RV250" }, /* RV250 */
++    { "ATY,BugsyParent", "ATY,Bugsy", "ATY,RV280" },         /* RV280 */
++};
++
++#define RADEON_DEV(id, family) \
++    { PCI_VENDOR_ID_ATI, id, NULL, "ATY,RadeonParent", "ATY,Radeon", NULL, \
++      0, 0, 0, radeon_config_cb, &radeon_families[family] }
++
+ static const pci_dev_t vga_devices[] = {
+     {
+         PCI_VENDOR_ID_ATI, PCI_DEVICE_ID_ATI_RAGE128_PF,
+         NULL, "ATY",      "ATY Rage128", "VGA\0",
+         0, 0, 0,
+-        NULL, NULL,
++        rage128_config_cb, NULL,
+     },
++    RADEON_DEV(0x5144, 0),
++    RADEON_DEV(0x5145, 0),
++    RADEON_DEV(0x5146, 0),
++    RADEON_DEV(0x5147, 0),
++    RADEON_DEV(0x5159, 1),
++    RADEON_DEV(0x515a, 1),
++    RADEON_DEV(0x515e, 1),
++    RADEON_DEV(0x5969, 1),
++    RADEON_DEV(0x4c59, 1),
++    RADEON_DEV(0x4c5a, 1),
++    RADEON_DEV(0x4136, 1),
++    RADEON_DEV(0x4336, 1),
++    RADEON_DEV(0x5157, 2),
++    RADEON_DEV(0x5158, 2),
++    RADEON_DEV(0x4c57, 2),
++    RADEON_DEV(0x4c58, 2),
++    RADEON_DEV(0x4137, 2),
++    RADEON_DEV(0x4237, 2),
++    RADEON_DEV(0x4337, 2),
++    RADEON_DEV(0x4437, 2),
++    RADEON_DEV(0x514c, 3),
++    RADEON_DEV(0x514d, 3),
++    RADEON_DEV(0x5148, 3),
++    RADEON_DEV(0x4242, 3),
++    RADEON_DEV(0x516c, 3),
++    RADEON_DEV(0x4966, 4),
++    RADEON_DEV(0x4967, 4),
++    RADEON_DEV(0x4c64, 4),
++    RADEON_DEV(0x4c66, 4),
++    RADEON_DEV(0x4c67, 4),
++    RADEON_DEV(0x5834, 5),
++    RADEON_DEV(0x5835, 5),
++    RADEON_DEV(0x7834, 5),
++    RADEON_DEV(0x7835, 5),
++    RADEON_DEV(0x5960, 5),
++    RADEON_DEV(0x5961, 5),
++    RADEON_DEV(0x5962, 5),
++    RADEON_DEV(0x5963, 5),
++    RADEON_DEV(0x5964, 5),
++    RADEON_DEV(0x5965, 5),
++    RADEON_DEV(0x5c61, 5),
++    RADEON_DEV(0x5c63, 5),
+     {
+         PCI_VENDOR_ID_QEMU, PCI_DEVICE_ID_QEMU_VGA,
+-        NULL, "QEMU,VGA", "QEMU VGA",    "VGA\0",
++        NULL, "QEMU,VGA", "QEMU VGA",    "VGA\0",
+         0, 0, 0,
+         NULL, NULL,
+     },
+diff -ruN -x obj-ppc -x build.err -x config-host.mak -x '*.orig' ob.orig/drivers/pci_database.h ob/drivers/pci_database.h
+--- ob.orig/drivers/pci_database.h	2026-07-04 20:02:42.000000000 +0100
++++ ob/drivers/pci_database.h	2026-12-01 13:21:42.658728042 +0000
+@@ -1,3 +1,7 @@
++/*
++ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
++ */
++
+ typedef struct pci_config_t pci_config_t;
+ 
+ struct pci_config_t {
+@@ -34,6 +38,15 @@
+ extern int macio_heathrow_config_cb(const pci_config_t *config);
+ extern int macio_keylargo_config_cb(const pci_config_t *config);
+ extern int vga_config_cb(const pci_config_t *config);
++extern int radeon_config_cb(const pci_config_t *config);
++extern int rage128_config_cb(const pci_config_t *config);
++
++/* the names Apple's FCode gives an ATI Radeon of each family */
++typedef struct radeon_family_t {
++    const char *parent;     /* the PCI node, NULL when it is the head */
++    const char *head;       /* the display heads, <head>_A and _B */
++    const char *model;
++} radeon_family_t;
+ extern int host_config_cb(const pci_config_t *config);
+ extern int sabre_config_cb(const pci_config_t *config);
+ extern int bridge_config_cb(const pci_config_t *config);
+diff -ruN -x obj-ppc -x build.err -x config-host.mak -x '*.orig' ob.orig/forth/device/display.fs ob/forth/device/display.fs
+--- ob.orig/forth/device/display.fs	2026-07-04 20:02:42.000000000 +0100
++++ ob/forth/device/display.fs	2026-12-01 13:21:42.658831832 +0000
+@@ -3,6 +3,7 @@
+ \ this code implements IEEE 1275-1994 ch. 5.3.6
+ \ 
+ \ Copyright (C) 2003 Stefan Reinauer
++\ Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ \ 
+ \ See the file "COPYING" for further information about
+ \ the copyright and warranty status of this work.
+@@ -345,6 +346,21 @@
+   to screen-height
+   to screen-width
+ 
++  \ The FCode of a plug-in card sets its own mode and says what it is
++  \ in the properties of its node: draw the console in that mode.
++  s" width" get-my-property 0= if
++    decode-int to openbios-video-width 2drop
++  then
++  s" height" get-my-property 0= if
++    decode-int to openbios-video-height 2drop
++  then
++  s" depth" get-my-property 0= if
++    decode-int to depth-bits 2drop
++  then
++  s" linebytes" get-my-property 0= if
++    decode-int to line-bytes 2drop
++  then
++
+   screen-width #columns char-width * - 2/ to window-left
+   screen-height #lines char-height * - 2/ to window-top
+   
+diff -ruN -x obj-ppc -x build.err -x config-host.mak -x '*.orig' ob.orig/forth/device/other.fs ob/forth/device/other.fs
+--- ob.orig/forth/device/other.fs	2026-07-04 20:02:42.000000000 +0100
++++ ob/forth/device/other.fs	2026-12-01 13:21:42.658945192 +0000
+@@ -3,6 +3,7 @@
+ \ this code implements IEEE 1275-1994 ch. 5.3.7
+ \ 
+ \ Copyright (C) 2003 Stefan Reinauer
++\ Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ \ 
+ \ See the file "COPYING" for further information about
+ \ the copyright and warranty status of this work.
+@@ -57,6 +58,37 @@
+ 
+ \ 5.3.7.2 Device-register access
+ 
++[IFDEF] CONFIG_PPC
++\ The registers of PCI cards are little-endian: these words swap the
++\ bytes, as the Open Firmware of a Power Macintosh does, so that the
++\ FCode of a card sees the values of its registers.
++
++: rb@    ( addr -- byte )
++  c@
++  ;
++
++: rw@    ( waddr -- w )
++  w@ wbflip
++  ;
++
++: rl@    ( qaddr -- quad )
++  l@ lbflip
++  ;
++
++: rb!    ( byte addr -- )
++  c!
++  ;
++
++: rw!    ( w waddr -- )
++  >r wbflip r> w!
++  ;
++
++: rl!    ( quad qaddr -- )
++  >r lbflip r> l!
++  ;
++
++[ELSE]
++
+ : rb@    ( addr -- byte )
+   ;
+   
+@@ -75,6 +107,8 @@
+ : rl!    ( quad qaddr -- )
+   ;
+ 
++[THEN]
++
+ : rx@ ( oaddr - o )
+   state @ if
+     h# 22e get-token if , else execute then

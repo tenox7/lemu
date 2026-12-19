@@ -1,6 +1,8 @@
 /*
  * HP Integrity rx2660 machine qtest
  *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -1401,7 +1403,7 @@ static void test_hp_zx_nec_usb_routing(void)
     for (i = 0; i < ARRAY_SIZE(cases); i++) {
         QTestState *qts = qtest_initf(
             "-nodefaults -machine %s,usb=on,nvram=none,firmware=none "
-            "-m 1G -smp 1 -S -vga ati -display none -net none",
+            "-m 1G -smp 1 -S -vga radeon -display none -net none",
             cases[i].machine);
         uint64_t opregs =
             cases[i].ehci + qtest_readb(qts, cases[i].ehci + CAPLENGTH);

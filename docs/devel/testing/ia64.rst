@@ -1,3 +1,5 @@
+.. Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+
 IA-64 testing
 ===============
 
@@ -32,7 +34,10 @@ Test layers
 
   Device tests also cover SCSI task ordering and migration, Ethernet checksums
   and interrupt coalescing, Radeon/NV15 tiled graphics, Rage128 unsupported
-  tile accesses, approximate 2D rendering and PLL timing.  The ``qos-test``
+  tile accesses, approximate 2D rendering and PLL timing.  ``ati-vga`` is the
+  Rage 128 only: ``display-vga-test`` sends the ATI tests that name a Radeon
+  model (``rv100``, ``rv200``, ``es1000``) to the ``radeon`` device, and
+  ``ia64-vpc-test`` checks that ``ati-vga`` refuses those models.  The ``qos-test``
   graph exposes an IA-64 PCI bus for Intel Ethernet and Fusion-MPT tests.
 
 ``tests/functional/ia64/``

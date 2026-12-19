@@ -10,10 +10,10 @@ Network is QEMU user mode NAT. eth1 (via_rhinepci.device) gets its address by DH
 Network prefs: Use and Save only apply what was changed. On a fresh system, change the interface (for example to Static and back to DHCP) before Use.
 Sound: AHI with pegasos.audio. C:Play plays a sample, e.g. Play SYS:Games/Diamonds/Sfx/gameend.wav.
 Graphics: the Radeon driver draws with the command processor through its PIO path. 3D works through TinyGL, for example the 3D screen blankers in Prefs/Blanker (Atlantis, Gears, GLMatrix). "Radeon: Failed to allocate CCE DMA memory" on the serial port is normal: MorphOS only does Radeon DMA on PCI Express cards or behind Apple's AGP bridges, and a real Pegasos II has neither.
+Graphics card: QEMU's radeon device as a Radeon 9250 (model=rv280). MODEL=rv100 ./run.sh (on Windows: set MODEL=rv100, then run.cmd) gives a Radeon 7000 instead: the desktop works, but the 3D blankers are greyed out, as TinyGL has no driver for the R100.
 Shut down: Ambient menu, Shut Down, Shutdown. The window closes when MorphOS is done. Reboot from the same menu works.
 MorphOS is not free software: see morphos-team.net for its license and registration.
 macOS: if the binary is blocked, run xattr -cr . in this folder.
 
 AI agents (macOS, Linux): in this folder, claude mcp add lemu -s user -- "$PWD/bin/macos-arm64/qemu-system-ppc" -mcp-bridge (on an Intel Mac bin/macos-x86_64, on Linux bin/linux-x86_64 or bin/linux-aarch64) lets an agent such as Claude Code see the screen and use the keyboard, mouse and serial ports of the running VM. See MCP.md in the QEMU source.
-Copyright (c) 2026 Natalia Portillo <claunia@claunia.com> for this kit.
 QEMU source: https://github.com/tenox7/lemu branch master (GPLv2, see bin/COPYING). qemu-system-ppc --version names the commit.

@@ -1,0 +1,222 @@
+SeaBIOS for LEMU's pc-i440bx machine. The 82443BX host bridge (8086:7190)
+is an i440FX for shadow RAM (PAM), SMM (SMRAM) and the PCI window; the
+PIR table names the PIIX4 router at 00:07.0 and the AGP slot (01:00.0);
+the MP table lists the PCI buses behind bridges and their devices; the
+MTRRs are uncached by default with write-back RAM, as a BX board's BIOS
+sets them, so AGP drivers can make the aperture write-combining.
+Applies to roms/seabios at b52ca86e (rel-1.17.0).
+
+Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+SPDX-License-Identifier: LGPL-3.0-only
+
+--- a/src/fw/mptable.c
++++ b/src/fw/mptable.c
+@@ -72,15 +72,18 @@
+     }
+     int entrycount = cpu - cpus;
+ 
+-    // PCI bus
++    // PCI buses: the root bus and those behind bridges (an AGP slot)
+     struct mpt_bus *buses = (void*)cpu, *bus = buses;
+     if (!hlist_empty(&PCIDevices)) {
+-        memset(bus, 0, sizeof(*bus));
+-        bus->type = MPT_TYPE_BUS;
+-        bus->busid = 0;
+-        memcpy(bus->bustype, "PCI   ", sizeof(bus->bustype));
+-        bus++;
+-        entrycount++;
++        int busnr;
++        for (busnr = 0; busnr <= MaxPCIBus; busnr++) {
++            memset(bus, 0, sizeof(*bus));
++            bus->type = MPT_TYPE_BUS;
++            bus->busid = busnr;
++            memcpy(bus->bustype, "PCI   ", sizeof(bus->bustype));
++            bus++;
++            entrycount++;
++        }
+     }
+ 
+     /* isa bus */
+@@ -111,8 +114,6 @@
+     struct pci_device *pci;
+     foreachpci(pci) {
+         u16 bdf = pci->bdf;
+-        if (pci_bdf_to_bus(bdf) != 0)
+-            break;
+         int pin = pci_config_readb(bdf, PCI_INTERRUPT_PIN);
+         int irq = pci_config_readb(bdf, PCI_INTERRUPT_LINE);
+         if (pin == 0)
+--- a/src/fw/mtrr.c
++++ b/src/fw/mtrr.c
+@@ -5,6 +5,9 @@
+ // This file may be distributed under the terms of the GNU LGPLv3 license.
+ 
+ #include "config.h" // CONFIG_*
++#include "hw/pci.h" // pci_config_readw
++#include "hw/pci_ids.h" // PCI_DEVICE_ID_INTEL_82443BX_0
++#include "hw/pci_regs.h" // PCI_DEVICE_ID
+ #include "output.h" // dprintf
+ #include "paravirt.h" // RamSize
+ #include "util.h" // mtrr_setup
+@@ -33,6 +36,22 @@
+ #define MTRR_MEMTYPE_WP 5
+ #define MTRR_MEMTYPE_WB 6
+ 
++// Cover [base, base + size) with write-back variable MTRRs from *reg on
++static void mtrr_set_wb(int *reg, int vcnt, u64 base, u64 size, u64 phys_mask)
++{
++    while (size && *reg < vcnt) {
++        u64 chunk = (size >> 32) ? 1ull << (32 + __fls(size >> 32))
++                                 : 1ull << __fls(size);
++        while (base & (chunk - 1))
++            chunk >>= 1;
++        wrmsr_smp(MTRRphysBase_MSR(*reg), base | MTRR_MEMTYPE_WB);
++        wrmsr_smp(MTRRphysMask_MSR(*reg), (-chunk & phys_mask) | 0x800);
++        (*reg)++;
++        base += chunk;
++        size -= chunk;
++    }
++}
++
+ void mtrr_setup(void)
+ {
+     if (!CONFIG_MTRR_INIT)
+@@ -95,6 +114,19 @@
+         wrmsr_smp(MTRRphysBase_MSR(i), 0);
+         wrmsr_smp(MTRRphysMask_MSR(i), 0);
+     }
++    if (pci_config_readw(0, PCI_VENDOR_ID) == PCI_VENDOR_ID_INTEL
++        && pci_config_readw(0, PCI_DEVICE_ID) == PCI_DEVICE_ID_INTEL_82443BX_0) {
++        /*
++         * As a 440BX board's BIOS does it: uncached by default, write-back
++         * RAM. The PCI space stays free for the write-combining ranges
++         * that AGP drivers add for the aperture and the frame buffer.
++         */
++        int reg = 0;
++        mtrr_set_wb(&reg, vcnt, 0, RamSize, phys_mask);
++        mtrr_set_wb(&reg, vcnt, 0x100000000ull, RamSizeOver4G, phys_mask);
++        wrmsr_smp(MSR_MTRRdefType, 0xc00 | MTRR_MEMTYPE_UC);
++        return;
++    }
+     /* Mark 3.5-4GB as UC, anything not specified defaults to WB */
+     wrmsr_smp(MTRRphysBase_MSR(0), pcimem_start | MTRR_MEMTYPE_UC);
+     wrmsr_smp(MTRRphysMask_MSR(0)
+--- a/src/fw/paravirt.c
++++ b/src/fw/paravirt.c
+@@ -211,6 +211,9 @@
+     case 0x1237:
+         dprintf(1, "Running on QEMU (i440fx)\n");
+         break;
++    case 0x7190:
++        dprintf(1, "Running on QEMU (i440bx)\n");
++        break;
+     case 0x29c0:
+         dprintf(1, "Running on QEMU (q35)\n");
+         break;
+--- a/src/fw/pciinit.c
++++ b/src/fw/pciinit.c
+@@ -513,6 +513,8 @@
+ static const struct pci_device_id pci_platform_tbl[] = {
+     PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82441,
+                i440fx_mem_addr_setup),
++    PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82443BX_0,
++               i440fx_mem_addr_setup),
+     PCI_DEVICE(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_Q35_MCH,
+                mch_mem_addr_setup),
+     PCI_DEVICE_END
+--- a/src/fw/pirtable.c
++++ b/src/fw/pirtable.c
+@@ -7,6 +7,9 @@
+ // This file may be distributed under the terms of the GNU LGPLv3 license.
+ 
+ #include "config.h" // CONFIG_*
++#include "hw/pci.h" // pci_config_readw
++#include "hw/pci_ids.h" // PCI_DEVICE_ID_INTEL_82443BX_0
++#include "hw/pci_regs.h" // PCI_DEVICE_ID
+ #include "output.h" // dprintf
+ #include "std/pirtable.h" // struct pir_header
+ #include "string.h" // checksum
+@@ -14,13 +17,13 @@
+ 
+ struct pir_table {
+     struct pir_header pir;
+-    struct pir_slot slots[6];
++    struct pir_slot slots[7];
+ } PACKED;
+ 
+ static struct pir_table PIR_TABLE = {
+     .pir = {
+         .version = 0x0100,
+-        .size = sizeof(struct pir_table),
++        .size = sizeof(struct pir_header) + 6 * sizeof(struct pir_slot),
+         .router_devfunc = 0x08,
+         .compatible_devid = 0x122e8086,
+     },
+@@ -97,7 +100,32 @@
+ 
+     dprintf(3, "init PIR table\n");
+ 
++    if (pci_config_readw(0, PCI_VENDOR_ID) == PCI_VENDOR_ID_INTEL
++        && pci_config_readw(0, PCI_DEVICE_ID) == PCI_DEVICE_ID_INTEL_82443BX_0) {
++        /*
++         * 440BX: the PIIX4 router is at 00:07.0; 00:01.0 is the AGP
++         * bridge, and the AGP slot behind it (01:00.0) takes its links
++         */
++        struct pir_slot *agp = &PIR_TABLE.slots[0];
++        struct pir_slot *piix = &PIR_TABLE.slots[6];
++        int i;
++
++        PIR_TABLE.pir.router_devfunc = 7 << 3;
++        PIR_TABLE.pir.compatible_devid = 0x71108086;
++        agp->bus = 1;
++        agp->dev = 0;
++        agp->slot_nr = 6;
++        piix->bus = 0;
++        piix->dev = 7 << 3;
++        for (i = 0; i < 4; i++) {
++            piix->links[i].link = 0x60 + ((i + 6) & 3);
++            piix->links[i].bitmap = 0xdef8;
++        }
++        piix->slot_nr = 0; // embedded
++        PIR_TABLE.pir.size = sizeof(PIR_TABLE);
++    }
++
+     PIR_TABLE.pir.signature = PIR_SIGNATURE;
+-    PIR_TABLE.pir.checksum -= checksum(&PIR_TABLE, sizeof(PIR_TABLE));
++    PIR_TABLE.pir.checksum -= checksum(&PIR_TABLE, PIR_TABLE.pir.size);
+     copy_pir(&PIR_TABLE);
+ }
+--- a/src/fw/shadow.c
++++ b/src/fw/shadow.c
+@@ -129,7 +129,8 @@
+         u32 vendev = pci_ioconfig_readl(bdf, PCI_VENDOR_ID);
+         u16 vendor = vendev & 0xffff, device = vendev >> 16;
+         if (vendor == PCI_VENDOR_ID_INTEL
+-            && device == PCI_DEVICE_ID_INTEL_82441) {
++            && (device == PCI_DEVICE_ID_INTEL_82441
++                || device == PCI_DEVICE_ID_INTEL_82443BX_0)) {
+             make_bios_writable_intel(bdf, I440FX_PAM0);
+             code_mutable_preinit();
+             ShadowBDF = bdf;
+@@ -160,7 +161,8 @@
+     }
+ 
+     u16 device = pci_config_readw(ShadowBDF, PCI_DEVICE_ID);
+-    if (device == PCI_DEVICE_ID_INTEL_82441)
++    if (device == PCI_DEVICE_ID_INTEL_82441
++        || device == PCI_DEVICE_ID_INTEL_82443BX_0)
+         make_bios_readonly_intel(ShadowBDF, I440FX_PAM0);
+     else
+         make_bios_readonly_intel(ShadowBDF, Q35_HOST_BRIDGE_PAM0);
+--- a/src/fw/smm.c
++++ b/src/fw/smm.c
+@@ -250,6 +250,9 @@
+     struct pci_device *isapci, *pmpci;
+     isapci = pci_find_device(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82371AB_3);
+     pmpci = pci_find_device(PCI_VENDOR_ID_INTEL, PCI_DEVICE_ID_INTEL_82441);
++    if (!pmpci)
++        pmpci = pci_find_device(PCI_VENDOR_ID_INTEL,
++                                PCI_DEVICE_ID_INTEL_82443BX_0);
+     if (isapci && pmpci) {
+         SMMISADeviceBDF = isapci->bdf;
+         SMMPMDeviceBDF = pmpci->bdf;

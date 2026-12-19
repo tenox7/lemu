@@ -49,6 +49,7 @@ config HP_I2000
     select ISP12160
     select CS4281
     select ATI_VGA
+    select RADEON
     select NVIDIA_QUADRO2
     select VGA_PCI
     select USB_HID
@@ -127,6 +128,7 @@ config HP_ZX6000
     select BCM5704_PCI
     select EEPRO100_PCI
     select ATI_VGA
+    select RADEON
     select VGA_PCI
     select USB_NEC_PCI
     select USB_HID
@@ -147,6 +149,7 @@ config IA64_VPC_GRAPHICS
     bool
     depends on IA64_VPC
     select ATI_VGA
+    select RADEON
     select VGA_PCI
 
 config IA64_VPC_NETWORK

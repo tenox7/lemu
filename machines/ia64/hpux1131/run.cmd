@@ -10,7 +10,7 @@ rem Ctrl-A c = QEMU monitor, Ctrl-A x = quit. Click in the window for the mouse,
 bin\windows-%arch%\qemu-system-ia64.exe ^
  -name "HP-UX 11.31 IA64 RX2660" ^
  -M hp-rx2660,nvram=nvram.bin -m 4G ^
- -vga ati -global ati-vga.guest_hwcursor=true ^
+ -vga radeon -global radeon.guest_hwcursor=true ^
  -use-usb-mouse-instead-of-tablet -serial mon:stdio ^
  -drive file=hpux1131.qcow2,format=qcow2 ^
  -drive media=cdrom,readonly=on ^

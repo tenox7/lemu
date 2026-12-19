@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
 # Pack an HP-UX kit: the disk, run.sh, run.cmd, README.txt, the firmware and
 # qemu-system-hppa for macOS, Linux and Windows.
 # hpux1020: HP-UX 10.20 on the HP B160L; VMDIR holds the disk hpux.img (qcow2).
@@ -19,7 +20,7 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 os=$1 vm=$2 bin=$3 out=$4
 # the B160L and the 715 boot the 32-bit SeaBIOS-hppa firmware, the C3700 the
-# 64-bit one; artist-pci reads its STI ROM, ati-vga its PCI ROM
+# 64-bit one; artist-pci reads its STI ROM, radeon its PCI ROM
 fw=hppa-firmware.img
 case $os in
 hpux1020) name=hpux1020b160l-lemu img=$vm/hpux.img ;;

@@ -22,3 +22,4 @@ GTAGS
 *.patch
 !/machines/openbios/patches/*.patch
 *.gcov
+/pc-bios/ati-mac-*.rom

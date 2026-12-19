@@ -6,6 +6,8 @@
  * code through a dedicated PCI I/O window.
  * Technical references are listed in docs/devel/gpu-emulation-provenance.rst.
  *
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -14,6 +16,7 @@
 
 #include "exec/cpu-common.h"
 #include "hw/display/ati_int.h"
+#include "hw/display/radeon.h"
 #include "hw/display/ati_regs.h"
 #include "hw/display/bochs-vbe.h"
 #include "hw/display/edid.h"
@@ -1195,37 +1198,38 @@ static void hp_int10_install_ati_clock_range(uint8_t *pll, size_t offset,
     stl_le_p(pll + offset + 8, maximum);
 }
 
-static ATIVGAState *hp_int10_default_ati_vga(PCIDevice *vga)
+/* an ATI card with QEMU's own VGA BIOS, which this bridge stands in for */
+static bool hp_int10_default_ati_vga(PCIDevice *vga)
 {
-    if (!object_dynamic_cast(OBJECT(vga), TYPE_ATI_VGA) ||
-        !ATI_VGA(vga)->default_rom) {
-        return NULL;
+    if (object_dynamic_cast(OBJECT(vga), TYPE_RADEON)) {
+        return radeon_has_default_rom(vga);
     }
-    return ATI_VGA(vga);
+    return object_dynamic_cast(OBJECT(vga), TYPE_ATI_VGA) &&
+           ATI_VGA(vga)->default_rom;
 }
 
 static bool hp_int10_default_radeon(PCIDevice *vga)
 {
     uint16_t device = pci_get_word(vga->config + PCI_DEVICE_ID);
 
-    return hp_int10_default_ati_vga(vga) &&
+    return object_dynamic_cast(OBJECT(vga), TYPE_RADEON) &&
+           hp_int10_default_ati_vga(vga) &&
            (device == HP_INT10_ATI_RV100_DEVICE_ID ||
             device == HP_INT10_ATI_ES1000_DEVICE_ID);
 }
 
 static void hp_int10_post_ati(PCIDevice *vga)
 {
-    ATIVGAState *ati;
+    uint16_t device = pci_get_word(vga->config + PCI_DEVICE_ID);
     uint32_t clock, feedback;
 
     if (!hp_int10_default_radeon(vga)) {
         return;
     }
-    ati = ATI_VGA(vga);
-    clock = ati->dev_id == HP_INT10_ATI_ES1000_DEVICE_ID ? 20000 : 16600;
+    clock = device == HP_INT10_ATI_ES1000_DEVICE_ID ? 20000 : 16600;
 
     /* Match the primary CRT advertised by the COMBIOS connector table. */
-    ati_mmio_write(ati, BIOS_4_SCRATCH, BIOS_4_SCRATCH_CRT1, 4);
+    radeon_reg_write(vga, BIOS_4_SCRATCH, BIOS_4_SCRATCH_CRT1);
 
     /*
      * The bridge initializes the memory and system clocks described by its
@@ -1235,17 +1239,17 @@ static void hp_int10_post_ati(PCIDevice *vga)
      */
     feedback = clock * HP_INT10_ATI_CLOCK_REF_DIV / HP_INT10_ATI_CLOCK_REF;
     g_assert(feedback <= UINT8_MAX);
-    ati_mmio_write(ati, CLOCK_CNTL_INDEX, PLL_WR_EN | R100_M_SPLL_REF_FB_DIV,
-                   4);
-    ati_mmio_write(ati, CLOCK_CNTL_DATA,
-                   HP_INT10_ATI_CLOCK_REF_DIV | feedback << 8 | feedback << 16,
-                   4);
-    ati_mmio_write(ati, CLOCK_CNTL_INDEX, PLL_WR_EN | R100_SCLK_CNTL, 4);
-    ati_mmio_write(ati, CLOCK_CNTL_DATA, R100_PLL_SRC_DIV2, 4);
-    ati_mmio_write(ati, CLOCK_CNTL_INDEX, PLL_WR_EN | R100_MCLK_CNTL, 4);
-    ati_mmio_write(
-        ati, CLOCK_CNTL_DATA,
-        R100_PLL_SRC_DIV2 | R100_PLL_SRC_DIV2 << R100_YCLKA_SRC_SHIFT, 4);
+    radeon_reg_write(vga, CLOCK_CNTL_INDEX,
+                     PLL_WR_EN | R100_M_SPLL_REF_FB_DIV);
+    radeon_reg_write(vga, CLOCK_CNTL_DATA,
+                     HP_INT10_ATI_CLOCK_REF_DIV | feedback << 8 |
+                     feedback << 16);
+    radeon_reg_write(vga, CLOCK_CNTL_INDEX, PLL_WR_EN | R100_SCLK_CNTL);
+    radeon_reg_write(vga, CLOCK_CNTL_DATA, R100_PLL_SRC_DIV2);
+    radeon_reg_write(vga, CLOCK_CNTL_INDEX, PLL_WR_EN | R100_MCLK_CNTL);
+    radeon_reg_write(vga, CLOCK_CNTL_DATA,
+                     R100_PLL_SRC_DIV2 |
+                     R100_PLL_SRC_DIV2 << R100_YCLKA_SRC_SHIFT);
 }
 
 static void hp_int10_install_ati_bios_info(uint8_t *rom, PCIDevice *vga,

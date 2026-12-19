@@ -4,6 +4,7 @@
  *
  *  Copyright (c) 2003-2007 Jocelyn Mayer
  *  Copyright 2011 Freescale Semiconductor, Inc.
+ *  Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -7409,6 +7410,17 @@ static void ppc_cpu_reset_hold(Object *obj, ResetType type)
     hreg_store_msr(env, msr, 1);
 
 #if !defined(CONFIG_USER_ONLY)
+    /*
+     * The BATs and segment registers are kept outside env->spr, which the
+     * loop below resets: clear them too, or the translations of the last
+     * OS outlive a reset. OpenBIOS turns translation on expecting none,
+     * and on mac99 after Mac OS restarted it fetched through Mac OS's BAT
+     * for 0xfff00000 and hung on an illegal instruction.
+     */
+    memset(env->DBAT, 0, sizeof(env->DBAT));
+    memset(env->IBAT, 0, sizeof(env->IBAT));
+    memset(env->sr, 0, sizeof(env->sr));
+
     env->nip = env->hreset_vector | env->excp_prefix;
 
     if (tcg_enabled()) {

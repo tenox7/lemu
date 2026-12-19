@@ -3,6 +3,7 @@
  * Copyright (C) 2008-2010  Kevin O'Connor <kevin@koconnor.net>
  * Copyright (C) 2006 Fabrice Bellard
  * Copyright (C) 2013 Red Hat Inc
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * Author: Michael S. Tsirkin <mst@redhat.com>
  *
@@ -353,9 +354,11 @@ build_facs(GArray *table_data)
  * The main goal is to equally distribute the interrupts
  * over the 4 existing ACPI links (works only for i440fx).
  * The hash function is: (slot + pin) & 3 -> "LNK[D|A|B|C]".
+ * INTA of sci_slot, the slot of the power-management device, is the SCI
+ * (LNKS); -1 for none.
  *
  */
-static Aml *build_prt(bool is_pci0_prt)
+static Aml *build_prt(int sci_slot)
 {
     const int nroutes = 128;
     Aml *rt_pkg, *method;
@@ -371,8 +374,8 @@ static Aml *build_prt(bool is_pci0_prt)
 
         aml_append(pkg, aml_int((slot << 16) | 0xFFFF));
         aml_append(pkg, aml_int(pin & 3));
-        /* device 1 is the power-management device, needs SCI */
-        if (is_pci0_prt && pin == 4) {
+        /* the power-management device needs SCI */
+        if (slot == sci_slot && !(pin & 3)) {
             aml_append(pkg, aml_name("%s", "LNKS"));
         } else {
             static const char link_name[][5] = {"LNKD", "LNKA", "LNKB", "LNKC"};
@@ -620,7 +623,7 @@ static Aml *build_irq_status_method(void)
     return method;
 }
 
-static void build_piix4_pci0_int(Aml *table)
+static void build_piix4_pci0_int(Aml *table, int pm_slot)
 {
     Aml *dev;
     Aml *crs;
@@ -629,7 +632,7 @@ static void build_piix4_pci0_int(Aml *table)
     Aml *sb_scope = aml_scope("_SB");
     Aml *pci0_scope = aml_scope("PCI0");
 
-    aml_append(pci0_scope, build_prt(true));
+    aml_append(pci0_scope, build_prt(pm_slot));
     aml_append(sb_scope, pci0_scope);
 
     aml_append(sb_scope, build_irq_status_method());
@@ -860,6 +863,7 @@ build_dsdt(GArray *table_data, BIOSLinker *linker,
     Object *i440fx = object_resolve_type_unambiguous(TYPE_I440FX_PCI_HOST_BRIDGE,
                                                      NULL);
     Object *q35 = object_resolve_type_unambiguous(TYPE_Q35_HOST_DEVICE, NULL);
+    Object *piix4_pm;
     CrsRangeEntry *entry;
     Aml *dsdt, *sb_scope, *scope, *dev, *method, *field, *pkg, *crs;
     CrsRangeSet crs_range_set;
@@ -898,7 +902,10 @@ build_dsdt(GArray *table_data, BIOSLinker *linker,
         if (pm->pcihp_bridge_en || pm->pcihp_root_en) {
             build_acpi_pci_hotplug(dsdt, AML_SYSTEM_IO, pm->pcihp_io_base);
         }
-        build_piix4_pci0_int(dsdt);
+        /* the PIIX's power management is at 00:01.3, or 00:07.3 on a 440BX */
+        piix4_pm = object_resolve_type_unambiguous(TYPE_PIIX4_PM, NULL);
+        build_piix4_pci0_int(dsdt, piix4_pm ?
+                             PCI_SLOT(PCI_DEVICE(piix4_pm)->devfn) : 1);
     } else if (q35) {
         sb_scope = aml_scope("_SB");
         dev = aml_device("PCI0");
@@ -1034,7 +1041,7 @@ build_dsdt(GArray *table_data, BIOSLinker *linker,
                 aml_append(dev, aml_name_decl("_PXM", aml_int(numa_node)));
             }
 
-            aml_append(dev, build_prt(false));
+            aml_append(dev, build_prt(-1));
             crs = build_crs(PCI_HOST_BRIDGE(BUS(bus)->parent), &crs_range_set,
                             0, 0, 0, 0);
             aml_append(dev, aml_name_decl("_CRS", crs));

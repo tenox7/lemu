@@ -149,8 +149,8 @@ sii9022_switch_mode(const char *mode) "mode: %s"
 ati_mm_read(unsigned int size, uint64_t addr, const char *name, uint64_t val) "%u 0x%"PRIx64 " %s -> 0x%"PRIx64
 ati_mm_write(unsigned int size, uint64_t addr, const char *name, uint64_t val) "%u 0x%"PRIx64 " %s <- 0x%"PRIx64
 
-# ati_3d.c
-ati_cp_packet3_unknown(unsigned int opcode, unsigned int count, uint32_t word0, uint32_t word1, uint32_t word2, uint32_t word3) "opcode=0x%x count=%u first=0x%08"PRIx32",0x%08"PRIx32",0x%08"PRIx32",0x%08"PRIx32
+# ati_cce.c
+ati_cce_read(uint64_t addr, int ok, uint32_t val) "0x%08"PRIx64" %d 0x%08x"
 
 # radeon.c, radeon_2d.c, radeon_3d.c, radeon_cp.c
 radeon_mm_read(unsigned int size, uint64_t addr, const char *name, uint64_t val) "%u 0x%"PRIx64 " %s -> 0x%"PRIx64
@@ -160,14 +160,22 @@ radeon_2d_blt(uint32_t rop, int bpp, uint32_t offset, int x, int y, int w, int h
 radeon_2d_blt_src(int source, int datatype, uint32_t offset, int x, int y, int pitch, int src_swap, int dst_swap) "source %d datatype %d src 0x%x (%d,%d) pitch %d swap src %d dst %d"
 radeon_2d_host_blt(int rop, int source, int datatype, uint32_t offset, int x, int y, int w, int h, uint32_t fg, uint32_t bg) "rop 0x%02x source %d datatype %d dst 0x%x (%d,%d) %dx%d fg 0x%08x bg 0x%08x"
 radeon_reg_store(uint32_t addr, uint32_t val) "0x%04x <- 0x%08x"
+radeon_surface_tiled(int n, uint32_t lo, uint32_t hi, uint32_t pitch, unsigned int tile) "surface %d 0x%x-0x%x pitch %u tile %u"
 radeon_3d_draw(int prim, int count, uint32_t fmt, bool tex) "prim %d vertices %d format 0x%x texture %d"
+radeon_3d_state(uint32_t cntl, uint32_t blend, uint32_t pp, uint32_t cb0, uint32_t ab0, uint32_t cb1, uint32_t ab1, uint32_t zs, uint32_t se) "rb3d_cntl 0x%08x blend 0x%08x pp_cntl 0x%08x cblend0 0x%08x ablend0 0x%08x cblend1 0x%08x ablend1 0x%08x zstencil 0x%08x se_cntl 0x%08x"
 radeon_3d_texture(int unit, uint32_t offset, uint32_t fmt, uint32_t filter, int xm) "unit %d offset 0x%08x format 0x%08x filter 0x%08x swap %d"
+radeon_3d_texture_layout(int unit, uint32_t addr, int w, int h, int pitch, int tile, int aperture) "unit %d addr 0x%08x %dx%d pitch %d tile %d aperture %d"
 radeon_3d_tcl_vertex(int ir, int ig, int ib, int x, int y, int z, int w, int r, int g, int b) "colour in (%d,%d,%d)/1000 clip (%d,%d,%d,%d)/1000 rgb %d %d %d"
+radeon_3d_tcl_texcoord(int unit, int s, int t, int r, int q, uint32_t txformat_x) "unit %d in (%d,%d,%d,%d)/1000 txformat_x 0x%08x"
+radeon_3d_vtx_texcoord(int unit, int cnt, int s, int t, int r, int q) "unit %d comps %d (%d,%d,%d,%d)/1000"
+radeon_3d_vtx_color(uint32_t fmt0, uint32_t vf, int r, int g, int b, int a) "fmt0 0x%x vf 0x%x rgba (%d,%d,%d,%d)/1000"
+radeon_3d_target(uint32_t offset, uint32_t pitch, int sys, uint32_t planemask) "colour buffer 0x%08x pitch %u system %d planemask 0x%08x"
 radeon_3d_vbuf(uint32_t vf, uint32_t fmt0, int naos, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) "vf 0x%08x format 0x%x arrays %d size/stride 0x%x 0x%x 0x%x 0x%x"
 radeon_3d_vertex(int x, int y, uint32_t fmt, uint32_t vf, int r, int g, int b, int a) "(%d,%d) format 0x%x vf 0x%x rgba %d %d %d %d"
 radeon_cp_ring(uint32_t rptr, uint32_t wptr) "rptr %u wptr %u"
 radeon_cp_ib(uint32_t base, uint32_t size) "base 0x%08x size %u"
 radeon_cp_packet3(uint32_t op, uint32_t count) "op 0x%02x count %u"
+radeon_cp_packet3_data(uint32_t d0, uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_t d5, uint32_t d6, uint32_t d7) "%08x %08x %08x %08x %08x %08x %08x %08x"
 
 # artist.c
 artist_reg_read(unsigned int size, uint64_t addr, const char *name, uint64_t val) "%u 0x%"PRIx64 "%s -> 0x%08"PRIx64

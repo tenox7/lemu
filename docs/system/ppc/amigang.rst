@@ -55,16 +55,34 @@ To boot the system run:
 
   $ qemu-system-ppc -machine amigaone -bios u-boot-amigaone.bin \
                     -cdrom "A1 Linux Net Installer.iso" \
-                    -device ati-vga,model=rv100,romfile=VGABIOS-lgpl-latest.bin
+                    -device radeon,model=rv100,romfile=VGABIOS-lgpl-latest.bin
 
 If a firmware menu appears, select ``Boot sequence`` → ``Amiga Multiboot Options``
 and set ``Boot device 1`` to ``Onboard VIA IDE CDROM``. Then hit escape until
 the main screen appears again, hit escape once more and from the exit menu that
 appears select either ``Save settings and exit`` or ``Use settings for this
 session only``. It may take a long time loading the kernel into memory but
-eventually it boots and the installer becomes visible. The ``ati-vga`` RV100
-emulation is not complete yet so only frame buffer works, DRM and 3D is not
-available.
+eventually it boots and the installer becomes visible.
+
+The Radeon RV100 is the ``radeon`` device (see :ref:`radeon`); ``ati-vga``
+is the Rage 128 only and no longer takes ``model=rv100``.
+
+Running AmigaOS 4.0
+-------------------
+
+LEMU builds ``pc-bios/u-boot-amigaone.bin`` from source (see
+``machines/amigaone/firmware``). That U-Boot runs QEMU's own
+``vgabios-ati.bin`` for the Radeon, so no other VGA BIOS is needed:
+
+.. code-block:: bash
+
+  $ qemu-system-ppc -machine amigaone -m 512 -bios u-boot-amigaone.bin \
+                    -vga none -device radeon,model=rv100,vgamem_mb=64 \
+                    -drive file=aos40.qcow2,if=none,id=hd0,format=qcow2 \
+                    -device ide-hd,drive=hd0,bus=ide.0,unit=0
+
+2D works. GLQuake crashes in AmigaOS 4.0, a problem of the guest. Give
+the card 64 MB: with 16 MB its Warp3D driver runs out of video memory.
 
 Genesi/bPlan Pegasos (``pegasos1``, ``pegasos2``)
 =================================================
@@ -137,6 +155,34 @@ image, then run:
   $ qemu-system-ppc -machine pegasos2 -serial stdio \
                     -kernel vmlinuz-chrp.initrd -append "---" \
                     -cdrom debian-8.11.0-powerpc-netinst.iso
+
+Running AmigaOS 4.1 and MorphOS
+-------------------------------
+
+Both run on a Radeon in the AGP slot, which the MV64361 runs as a PCI
+slot (``bus=pci.0``). Neither firmware runs a VGA BIOS, so the card has no
+ROM. A Radeon 9250, as Pegasos IIs were sold with:
+
+.. code-block:: bash
+
+  $ qemu-system-ppc -machine pegasos2 -m 1024 \
+                    -drive if=pflash,file=pegasos2.rom,format=raw \
+                    -vga none \
+                    -device radeon,model=rv280,vgamem_mb=64,romfile=,bus=pci.0 \
+                    -drive file=aos41.qcow2,if=ide,index=0,format=qcow2
+
+MorphOS boots through VOF instead: ``-kernel boot.img``, with
+``boot.img`` from the root of the MorphOS CD, in place of the
+``-drive if=pflash``.
+
+* AmigaOS 4.1 Final Edition: ``model=rv280`` and ``model=rv100`` (a
+  Radeon 7000) both work, with Warp3D (GLQuake and Quake III Arena).
+* MorphOS 3.21: ``model=rv280`` draws 3D through TinyGL's R200 driver.
+  With ``model=rv100`` the desktop works, but the 3D blankers are greyed
+  out: TinyGL has no R100 driver.
+
+``machines/pegasos2`` in the LEMU source has a ``run.sh`` for each, with
+``MODEL=`` for the radeon model.
 
 aCube Sam460ex (``sam460ex``)
 =============================

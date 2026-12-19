@@ -2,6 +2,7 @@
  * QTest testcase for vga cards
  *
  * Copyright (c) 2014 Red Hat, Inc
+ * Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * This work is licensed under the terms of the GNU GPL, version 2 or later.
  * See the COPYING file in the top-level directory.
@@ -13,6 +14,48 @@
 #include "libqtest.h"
 #include "hw/ia64/ia64_vpc_abi.h"
 #include "qobject/qdict.h"
+
+/*
+ * ati-vga is the Rage 128; the Radeons (rv100, rv200, es1000) are the radeon
+ * device. The ATI tests below name a model on an "-vga ati" command line:
+ * any model but rage128p goes to radeon, with its -global options.
+ */
+static char *ati_args(const char *args)
+{
+    g_auto(GStrv) vga = NULL;
+    g_auto(GStrv) globals = NULL;
+    g_autofree char *tmp = NULL;
+
+    if (!strstr(args, "-vga ati") || !strstr(args, "ati-vga.model=") ||
+        strstr(args, "ati-vga.model=rage128p")) {
+        return g_strdup(args);
+    }
+    vga = g_strsplit(args, "-vga ati", -1);
+    tmp = g_strjoinv("-vga radeon", vga);
+    globals = g_strsplit(tmp, "ati-vga.", -1);
+    return g_strjoinv("radeon.", globals);
+}
+
+static QTestState *ati_qtest_init(const char *args)
+{
+    g_autofree char *fixed = ati_args(args);
+
+    return qtest_init(fixed);
+}
+
+static QTestState * G_GNUC_PRINTF(1, 2) ati_qtest_initf(const char *fmt, ...)
+{
+    g_autofree char *args = NULL;
+    va_list ap;
+
+    va_start(ap, fmt);
+    args = g_strdup_vprintf(fmt, ap);
+    va_end(ap);
+    return ati_qtest_init(args);
+}
+
+#define qtest_init ati_qtest_init
+#define qtest_initf ati_qtest_initf
 
 #define VBE_DISPI_IOPORT_INDEX 0x1ce
 #define VBE_DISPI_IOPORT_DATA  0x1cf
@@ -361,6 +404,7 @@
 #define R100_COLOR_TILE_ENABLE (1U << 16)
 #define R100_Z_WRITE_ENABLE    (1U << 30)
 #define R100_VPORT_Z_XFORM     (1U << 25)
+#define R100_PIX_CENTER_OGL    (1U << 27)
 #define R100_TX0_ENABLE        (1U << 4)
 #define R100_TX1_ENABLE        (1U << 5)
 #define R100_TX_BLEND0_ENABLE  (1U << 12)
@@ -402,6 +446,9 @@
 #define R100_COMBINER_CLAMP    (1U << 23)
 #define R100_COORD_ST0_NONPARAM (1U << 8)
 #define R100_COORD_ST1_NONPARAM (1U << 9)
+#define R100_COORD_XY_PRE_MULT  (1U << 0)
+#define R100_RE_SOLID_COLOR     0x1c1c
+#define R100_COORD_W0_IS_W      (1U << 16)
 #define R100_RB_RPTR_WR_ENA    (1U << 31)
 #define R100_RB_NO_UPDATE      (1U << 27)
 #define R100_RB_BUF_SWAP_32BIT (2U << 16)
@@ -550,11 +597,12 @@ static void test_vga(gconstpointer data)
     qtest_quit(qts);
 }
 
-static void ati_es1000_realize(void)
+/* The ES1000 is the radeon device; ati-vga is the Rage 128 only. */
+static void radeon_es1000_realize(void)
 {
     QTestState *qts;
 
-    qts = qtest_initf("%s-vga none -device ati-vga,model=es1000",
+    qts = qtest_initf("%s-vga none -device radeon,model=es1000",
                       machine_args());
     qtest_quit(qts);
 }
@@ -785,13 +833,16 @@ static void ati_es1000_crtc_2d(void)
     qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DEFAULT_SC_BOTTOM_RIGHT,
                  0x1fff1fff);
 
-    /* GUI master writes force Y positive on Radeon but leave X unchanged. */
+    /*
+     * GUI master writes set both directions positive: ATI's Mac OS X
+     * Radeon 7000 driver clears DP_CNTL once and blits left to right.
+     */
     qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DP_CNTL, 0);
     qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DP_GUI_MASTER_CNTL,
                  ATI_GMC_SRC_PITCH | ATI_GMC_DST_PITCH |
                  ATI_GMC_SRC_CLIPPING | ATI_GMC_DST_CLIPPING);
     g_assert_cmphex(qtest_readl(qts, IA64_RV100_MMIO_BASE + ATI_DP_CNTL),
-                    ==, ATI_DST_RTL_TTB);
+                    ==, ATI_DST_LTR_TTB);
     g_assert_cmphex(qtest_readl(qts, IA64_RV100_MMIO_BASE +
                                 ATI_GPIO_VGA_DDC) & 0x300, ==, 0x300);
     ati_ddc_start(qts);
@@ -1209,6 +1260,24 @@ static void ati_es1000_crtc_2d(void)
     g_assert_cmphex(qtest_readw(qts, IA64_RV100_FB_BASE + 0x2752), ==,
                     0x1122);
 
+    /*
+     * With the 16 bit RBBM_GUICNTL swap the words hold the engine's
+     * pixels, as ATI's Mac OS 9 driver sends 16 bit textures: through the
+     * 16 bit swap of the aperture the CPU reads back the pixels it wrote.
+     */
+    qtest_memset(qts, IA64_RV100_FB_BASE + 0x2790, 0, 4);
+    qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DST_OFFSET, 0x2790);
+    qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_RBBM_GUICNTL,
+                 ATI_HOST_SWAP_16BIT);
+    qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DST_WIDTH, 2);
+    qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_HOST_DATA_LAST,
+                 0x28a129a5);
+    g_assert_cmphex(qtest_readw(qts, IA64_RV100_FB_BASE + 0x2790), ==,
+                    0x29a5);
+    g_assert_cmphex(qtest_readw(qts, IA64_RV100_FB_BASE + 0x2792), ==,
+                    0x28a1);
+    qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_RBBM_GUICNTL, 0);
+
     /* Generic narrow ROP results retain their bytes in big-endian VRAM. */
     qtest_memwrite(qts, IA64_RV100_FB_BASE + 0x2760,
                    (const uint8_t[]) { 0x00, 0xf0 }, 2);
@@ -1334,7 +1403,12 @@ static void ati_es1000_crtc_2d(void)
     g_assert_cmphex(qtest_readl(qts, IA64_RV100_FB_BASE + 0x2404), ==,
                     UINT32_MAX);
 
-    /* An absent pattern brush must not silently become a solid brush. */
+    /*
+     * With no brush the pattern is the brush foreground colour, as with a
+     * solid one: the ATIRadeon.chip of AmigaOS 4.1 Final Edition draws its
+     * fills as PATCOPY with brush type 15, on real Radeons too, and its
+     * desktop breaks if they draw nothing.
+     */
     qtest_memset(qts, IA64_RV100_FB_BASE + 0x2440, 0xa5,
                  2 * sizeof(uint32_t));
     qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DST_OFFSET, 0x2440);
@@ -1351,9 +1425,9 @@ static void ati_es1000_crtc_2d(void)
     qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DST_HEIGHT, 1);
     qtest_writel(qts, IA64_RV100_MMIO_BASE + ATI_DST_WIDTH, 2);
     g_assert_cmphex(qtest_readl(qts, IA64_RV100_FB_BASE + 0x2440), ==,
-                    0xa5a5a5a5);
+                    0x11223344);
     g_assert_cmphex(qtest_readl(qts, IA64_RV100_FB_BASE + 0x2444), ==,
-                    0xa5a5a5a5);
+                    0x11223344);
 
     /* Radeon source function 4 skips pixels equal to the transparency key. */
     qtest_writel(qts, IA64_RV100_FB_BASE + 0x24c0, 0x11223344);
@@ -3939,9 +4013,9 @@ static void ati_reverse_overlap_blit(void)
                      ATI_GMC_DST_CLIPPING | ATI_GMC_DST_8BPP |
                      ATI_GMC_SRC_COLOR | ATI_GMC_ROP3_SRCCOPY |
                      ATI_GMC_DP_SRC_RECT);
+        /* the GUI master write sets both directions forward */
         g_assert_cmphex(qtest_readl(qts, mmio + ATI_DP_CNTL), ==,
-                        devices[device].inclusive_scissor ?
-                        ATI_DST_LTR_TTB : ATI_DST_RTL_TTB);
+                        ATI_DST_LTR_TTB);
 
         /* Rightward overlap is safe only when pixels are visited RTL. */
         memcpy(expected, initial, sizeof(expected));
@@ -6247,7 +6321,14 @@ static void ati_rv100_vertex_fog(void)
     g_assert_cmphex(qtest_readl(qts, color_base + (2 * WIDTH + 18) * 4),
                     ==, 0x30506070);
 
-    /* Gouraud fog interpolation is independent of triangle winding. */
+    /*
+     * Gouraud fog interpolation is independent of triangle winding.
+     * Sampled at the OpenGL pixel centres, which radeon only takes when
+     * SE_CNTL asks for them (ati-vga always took them).
+     */
+    qtest_writel(qts, mmio + R100_SE_CNTL,
+                 (3U << 1) | (3U << 3) | (2U << 8) | (2U << 10) |
+                 (2U << 14) | R100_PIX_CENTER_OGL);
     qtest_writel(qts, mmio + R100_PP_FOG_COLOR, 0);
     ati_rv100_draw_immediate(qts, R100_VTX_FMT_PKCOLOR |
                              R100_VTX_FMT_FPFOG, R100_VF_TRIANGLE_LIST,
@@ -6511,6 +6592,42 @@ static void ati_rv100_gart(void)
     qtest_quit(qts);
 }
 
+/*
+ * A PATCOPY fill with the source still a rectangle in memory (as Windows
+ * 98's ATI driver fills its desktop) is not cut by the source scissor
+ * from where the last source was.
+ */
+static void ati_radeon_fill_src_clip(void)
+{
+    const uint64_t mmio = IA64_RV100_MMIO_BASE;
+    QTestState *qts;
+
+    qts = qtest_init("-machine ia64-vpc,nvram=none -m 256M -S "
+                     "-vga ati -global ati-vga.model=rv100");
+    qtest_memset(qts, IA64_RV100_FB_BASE, 0, 4096);
+    qtest_writel(qts, mmio + ATI_DST_PITCH_OFFSET, (4096 / 64) << 22);
+    qtest_writel(qts, mmio + ATI_SC_TOP_LEFT, 0);
+    qtest_writel(qts, mmio + ATI_SC_BOTTOM_RIGHT, (16U << 16) | 1024);
+    qtest_writel(qts, mmio + ATI_SRC_SC_BOTTOM_RIGHT, (16U << 16) | 64);
+    qtest_writel(qts, mmio + ATI_DP_CNTL, ATI_DST_LTR_TTB);
+    qtest_writel(qts, mmio + ATI_DP_GUI_MASTER_CNTL,
+                 ATI_GMC_DST_PITCH | ATI_GMC_SRC_CLIPPING |
+                 ATI_GMC_DST_CLIPPING | ATI_GMC_BRUSH_SOLID |
+                 ATI_GMC_DST_32BPP | ATI_GMC_SRC_COLOR |
+                 ATI_GMC_ROP3_PATCOPY | ATI_GMC_DP_SRC_RECT |
+                 ATI_GMC_CLR_CMP_DIS | ATI_GMC_WR_MSK_DIS);
+    qtest_writel(qts, mmio + ATI_DP_BRUSH_FRGD_CLR, 0x00008080);
+    qtest_writel(qts, mmio + ATI_SRC_X, 48);
+    qtest_writel(qts, mmio + ATI_SRC_Y, 0);
+    qtest_writel(qts, mmio + ATI_DST_X, 0);
+    qtest_writel(qts, mmio + ATI_DST_Y, 0);
+    qtest_writel(qts, mmio + ATI_DST_HEIGHT, 1);
+    qtest_writel(qts, mmio + ATI_DST_WIDTH, 64);
+    g_assert_cmphex(qtest_readl(qts, IA64_RV100_FB_BASE + 63 * 4), ==,
+                    0x00008080);
+    qtest_quit(qts);
+}
+
 static void ati_radeon_2d_copy(QTestState *qts, uint32_t source,
                                uint32_t destination, unsigned int width)
 {
@@ -6560,8 +6677,6 @@ static void ati_radeon_2d_overlap_copy(QTestState *qts, bool reverse)
     qtest_writel(qts, mmio + ATI_SC_BOTTOM_RIGHT, (1U << 16) | 69U);
     qtest_writel(qts, mmio + ATI_SRC_SC_BOTTOM_RIGHT,
                  (1U << 16) | 68U);
-    qtest_writel(qts, mmio + ATI_DP_CNTL,
-                 reverse ? ATI_DST_RTL_TTB : ATI_DST_LTR_TTB);
     qtest_writel(qts, mmio + ATI_DP_GUI_MASTER_CNTL,
                  ATI_GMC_WR_MSK_DIS | ATI_GMC_CLR_CMP_DIS |
                  ATI_GMC_SRC_PITCH | ATI_GMC_DST_PITCH |
@@ -6569,6 +6684,9 @@ static void ati_radeon_2d_overlap_copy(QTestState *qts, bool reverse)
                  ATI_GMC_BRUSH_NONE | ATI_GMC_DST_32BPP |
                  ATI_GMC_SRC_COLOR | ATI_GMC_ROP3_SRCCOPY |
                  ATI_GMC_DP_SRC_RECT);
+    /* after DP_GUI_MASTER_CNTL, which sets both directions forward */
+    qtest_writel(qts, mmio + ATI_DP_CNTL,
+                 reverse ? ATI_DST_RTL_TTB : ATI_DST_LTR_TTB);
     qtest_writel(qts, mmio + ATI_SRC_X, source_x);
     qtest_writel(qts, mmio + ATI_SRC_Y, 0);
     qtest_writel(qts, mmio + ATI_DST_X, destination_x);
@@ -7802,7 +7920,14 @@ static void ati_rv100_fixed_function(void)
     g_assert_cmphex(qtest_readl(qts, stencil_depth), ==, 0x123fffff);
     g_assert_cmphex(qtest_readl(qts, stencil_color), ==, 0xffff0000);
 
-    /* Viewport Z transformation divides clip-space Z by W before scaling. */
+    /*
+     * Viewport Z transformation divides clip-space Z by W before scaling.
+     * W0 holds 1/w unless SE_COORD_FMT says it is w, and x and y are
+     * divided too unless they are pre-multiplied: say both, so that only
+     * Z is divided by the w of 2.
+     */
+    qtest_writel(qts, mmio + R100_SE_COORD_FMT,
+                 R100_COORD_XY_PRE_MULT | R100_COORD_W0_IS_W);
     qtest_writel(qts, color_base + DEPTH_OFFSET +
                  (6 * WIDTH + 42) * 4, UINT32_MAX);
     qtest_writel(qts, mmio + R100_SE_VPORT_ZSCALE, f32_bits(1.0f));
@@ -7820,6 +7945,7 @@ static void ati_rv100_fixed_function(void)
                              ARRAY_SIZE(viewport_z), 1);
     g_assert_cmphex(qtest_readl(qts, color_base + DEPTH_OFFSET +
                                 (6 * WIDTH + 42) * 4), ==, 0xff3fffff);
+    qtest_writel(qts, mmio + R100_SE_COORD_FMT, R100_COORD_ST0_NONPARAM);
     qtest_writel(qts, mmio + R100_SE_CNTL,
                  (3U << 1) | (3U << 3) | (2U << 8) | (2U << 10));
 
@@ -7954,10 +8080,10 @@ static void ati_rv100_fixed_function(void)
     g_assert_cmphex(qtest_readl(qts, color_base +
                                 (18 * WIDTH + 54) * 4), ==, 0xff00ff00);
 
-    /* POT microtiled rows retain the same 32-byte pitch alignment. */
+    /* POT micro tiled rows: pairs of ROUND_UP(2 * width, 32) bytes (Mesa). */
     qtest_writel(qts, color_base + POT_MICRO_TEXTURE_OFFSET + 8,
                  0xffff0000);
-    qtest_writel(qts, color_base + POT_MICRO_TEXTURE_OFFSET + 64,
+    qtest_writel(qts, color_base + POT_MICRO_TEXTURE_OFFSET + 32,
                  0xff00ff00);
     qtest_writel(qts, mmio + R100_PP_TXFORMAT_0,
                  R100_TX_ARGB8888 | R100_TX_ALPHA_IN_MAP | (2U << 12));
@@ -8137,10 +8263,14 @@ static void ati_rv100_fixed_function(void)
                              R100_VTX_FMT_PKCOLOR,
                              R100_VF_POINT_LIST, unsupported_depth,
                              ARRAY_SIZE(unsupported_depth), 1);
+    /*
+     * ati-vga left the 24 bit float Z format (3) out and dropped the draw;
+     * radeon keeps it as 24 bit integer Z, below the stencil byte.
+     */
     g_assert_cmphex(qtest_readl(qts, color_base +
-                                (18 * WIDTH + 42) * 4), ==, 0x22334455);
+                                (18 * WIDTH + 42) * 4), ==, UINT32_MAX);
     g_assert_cmphex(qtest_readl(qts, color_base + DEPTH_OFFSET +
-                                (18 * WIDTH + 42) * 4), ==, 0x33445566);
+                                (18 * WIDTH + 42) * 4), ==, 0x337fffff);
 
     /* Flat shading selects one provoking vertex instead of rejecting it. */
     qtest_writel(qts, color_base + (20 * WIDTH + 42) * 4, 0);
@@ -8193,17 +8323,19 @@ static void ati_rv100_fixed_function(void)
     g_assert_cmphex(qtest_readl(qts, color_base +
                                 (37 * WIDTH + 49) * 4), ==, 0xffffff00);
 
-    /* Reserved mode 3 with varying diffuse color remains unsupported. */
-    qtest_writel(qts, color_base + (20 * WIDTH + 42) * 4, 0x44556677);
-    qtest_writel(qts, mmio + R100_SE_CNTL,
-                 (3U << 1) | (3U << 3) | (3U << 8) | (2U << 10));
-    ati_rv100_draw_immediate(qts, R100_VTX_FMT_PKCOLOR,
-                             R100_VF_LINE_LIST, flat_shade_line,
-                             ARRAY_SIZE(flat_shade_line), 2);
-    g_assert_cmphex(qtest_readl(qts, color_base +
-                                (20 * WIDTH + 42) * 4), ==, 0x44556677);
-
-    /* X.Org rectangles omit vertex colors and leave alpha shading solid. */
+    /*
+     * ati-vga dropped lines with the reserved shade mode 3 and a varying
+     * diffuse colour; radeon shades them as Gouraud, so that is not
+     * tested here.
+     *
+     * X.Org rectangles omit vertex colors and leave alpha shading solid.
+     * Solid shading takes RE_SOLID_COLOR on radeon (ati-vga kept the
+     * vertex colour), so set it to white. Their Gouraud colour is that
+     * of the last vertex that had one, the yellow of the polygon above:
+     * ATI's Mac OS X driver draws glBitmap as points without colour after
+     * a point in the raster colour.
+     */
+    qtest_writel(qts, mmio + R100_RE_SOLID_COLOR, UINT32_MAX);
     qtest_writel(qts, color_base + (24 * WIDTH + 42) * 4, 0);
     qtest_writel(qts, mmio + R100_SE_CNTL,
                  (3U << 1) | (3U << 3) | (2U << 8));
@@ -8212,7 +8344,7 @@ static void ati_rv100_fixed_function(void)
                              driver_style_rectangle,
                              ARRAY_SIZE(driver_style_rectangle), 3);
     g_assert_cmphex(qtest_readl(qts, color_base +
-                                (24 * WIDTH + 42) * 4), ==, UINT32_MAX);
+                                (24 * WIDTH + 42) * 4), ==, 0xffffff00);
 
     /* Flat batches may use a different constant color per primitive. */
     qtest_writel(qts, color_base + (29 * WIDTH + 41) * 4, 0);
@@ -8233,8 +8365,13 @@ static void ati_rv100_fixed_function(void)
     qtest_writel(qts, mmio + R100_PP_CNTL, 0);
     qtest_writel(qts, mmio + R100_RB3D_COLOROFFSET, 0);
     qtest_writel(qts, mmio + R100_RB3D_COLORPITCH, WIDTH);
+    /*
+     * RE_WIDTH_HEIGHT holds the bottom right corner, inclusive, as the
+     * Linux DRM's radeon_emit_clip_rect() writes it (ati-vga took it as
+     * a size from RE_TOP_LEFT).
+     */
     qtest_writel(qts, mmio + R100_RE_TOP_LEFT, (30U << 16) | 10U);
-    qtest_writel(qts, mmio + R100_RE_WIDTH_HEIGHT, (4U << 16) | 4U);
+    qtest_writel(qts, mmio + R100_RE_WIDTH_HEIGHT, (34U << 16) | 14U);
     ati_rv100_draw_immediate(qts, R100_VTX_FMT_PKCOLOR,
                              R100_VF_POINT_LIST, clipped_point,
                              ARRAY_SIZE(clipped_point), 1);
@@ -8395,8 +8532,14 @@ static void ati_rv100_texture_mipmaps(void)
     qtest_writel(qts, mmio + R100_RE_TOP_LEFT, 0);
     qtest_writel(qts, mmio + R100_RE_WIDTH_HEIGHT,
                  (HEIGHT - 1) << 16 | (WIDTH - 1));
+    /*
+     * The triangles are sampled at the pixel centres of OpenGL, which
+     * SE_CNTL asks for (without it the centres are on the integers, as in
+     * Direct3D; ati-vga always took the OpenGL ones).
+     */
     qtest_writel(qts, mmio + R100_SE_CNTL,
-                 (3U << 1) | (3U << 3) | (2U << 8) | (2U << 10));
+                 (3U << 1) | (3U << 3) | (2U << 8) | (2U << 10) |
+                 R100_PIX_CENTER_OGL);
     qtest_writel(qts, mmio + R100_SE_COORD_FMT, 0);
     qtest_writel(qts, mmio + R100_RB3D_CNTL, R100_RB_COLOR_ARGB8888);
     qtest_writel(qts, mmio + R100_PP_TXFORMAT_0,
@@ -8446,7 +8589,7 @@ static void ati_rv100_texture_mipmaps(void)
         uint32_t triangles[4 * 12];
 
         qtest_writel(qts, mmio + R100_SE_CNTL,
-                     (3U << 1) | (3U << 3) | 0xaa00);
+                     (3U << 1) | (3U << 3) | 0xaa00 | R100_PIX_CENTER_OGL);
         qtest_writel(qts, mmio + R100_PP_TXFILTER_0,
                      R100_TX_MIN_NEAREST_MIP_NEAREST |
                      R100_TX_MAX_MIP_LEVEL(2));
@@ -9010,7 +9153,7 @@ static void ati_radeon_surface_swap(void)
          */
         qtest_memset(qts, fb, 0, sizeof(physical) + 0x20);
         qtest_writel(qts, mmio + ATI_SURFACE0_LOWER, 0x4000);
-        qtest_writel(qts, mmio + ATI_SURFACE0_UPPER, 0x401f);
+        qtest_writel(qts, mmio + ATI_SURFACE0_UPPER, 0x43ff);
         qtest_writel(qts, mmio + ATI_SURFACE0_INFO, ATI_SURF_AP0_SWP_32BPP);
         qtest_writel(qts, mmio + ATI_SURFACE_CNTL, 0);
         qtest_writeq(qts, fb + 1, value);
@@ -9027,13 +9170,18 @@ static void ati_radeon_surface_swap(void)
         g_assert_cmphex(qtest_readb(qts, fb), ==, 0x21);
         g_assert_cmphex(qtest_readb(qts, fb + 7), ==, 0x32);
 
-        /* The swap ends at the surface bound. */
+        /*
+         * The swap ends at the surface bound, which has a granularity of
+         * 1 KB. radeon keeps the memory in the byte order the CPU sees:
+         * turning the NONSURF swap off turns the dword written through it
+         * around, as the chip would show it (ati-vga kept it as written).
+         */
         qtest_writel(qts, mmio + ATI_SURFACE_CNTL, ATI_SURF_AP0_SWP_16BPP);
-        qtest_writeq(qts, fb + 0x1c, value);
-        g_assert_cmphex(qtest_readq(qts, fb + 0x1c), ==, value);
+        qtest_writeq(qts, fb + 0x3fc, value);
+        g_assert_cmphex(qtest_readq(qts, fb + 0x3fc), ==, value);
         qtest_writel(qts, mmio + ATI_SURFACE_CNTL, ATI_SURF_TRANSLATION_DIS);
-        g_assert_cmphex(qtest_readq(qts, fb + 0x1c), ==,
-                        UINT64_C(0x01234567efcdab89));
+        g_assert_cmphex(qtest_readq(qts, fb + 0x3fc), ==,
+                        UINT64_C(0x23016745efcdab89));
 
         /*
          * In a native mode a NONSURF swap makes the frame buffer big
@@ -13760,8 +13908,10 @@ int main(int argc, char **argv)
                        nvidia_quadro2_fifo_yield);
         qtest_add_func("/display/pci/nvidia-quadro2-tiled-scanout",
                        nvidia_quadro2_tiled_scanout);
-        qtest_add_func("/display/pci/ati-es1000-realize",
-                       ati_es1000_realize);
+        if (qtest_has_device("radeon")) {
+            qtest_add_func("/display/pci/ati-es1000-realize",
+                           radeon_es1000_realize);
+        }
         qtest_add_func("/display/pci/ati-radeon-cp-set-scissors",
                        ati_radeon_cp_set_scissors);
         qtest_add_func("/display/pci/ati-radeon-cp-palette",
@@ -13845,6 +13995,8 @@ int main(int argc, char **argv)
         qtest_add_func("/display/pci/ati-rv100-endian-scratch-rop",
                        ati_rv100_endian_scratch_rop);
         qtest_add_func("/display/pci/ati-rv100-gart", ati_rv100_gart);
+        qtest_add_func("/display/pci/ati-radeon-fill-src-clip",
+                       ati_radeon_fill_src_clip);
         qtest_add_func("/display/pci/ati-radeon-2d-gart",
                        ati_radeon_2d_gart);
         qtest_add_func("/display/pci/ati-radeon-2d-live-migration",

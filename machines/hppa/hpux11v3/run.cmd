@@ -19,6 +19,6 @@ bin\windows-%arch%\qemu-system-hppa.exe ^
  -boot c -boot menu=off ^
  -drive if=scsi,bus=0,index=6,file=hpux11v3.qcow2,format=qcow2 ^
  -nic user,model=tulip,hostfwd=tcp:127.0.0.1:11131-10.0.2.15:23 ^
- -device ati-vga,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true%ROM% ^
+ -device radeon,model=rv200,x-linear-aper-size=0x4000000,guest_hwcursor=true%ROM% ^
  -serial mon:stdio %CON% ^
  %*

@@ -2,6 +2,7 @@
  *  Dynamic device configuration and creation.
  *
  *  Copyright (c) 2009 CodeSourcery
+ *  Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -653,6 +654,36 @@ BusState *qdev_find_default_bus(DeviceClass *dc, Error **errp)
     return bus;
 }
 
+/*
+ * LEMU: ati-vga was also the Radeon 7000, 7500 and ES1000 (model=rv100,
+ * rv200 and es1000, or their device IDs), which are the radeon device now.
+ * Those options still work: they make a radeon, with the -global settings
+ * given for ati-vga.
+ */
+static const char *qdev_ati_vga_radeon(const char *driver, const QDict *opts)
+{
+    static const char *const models[] = { "rv100", "rv200", "es1000" };
+    static const uint64_t ids[] = { 0x5159, 0x5157, 0x515e };
+    const char *model, *id;
+    uint64_t dev_id;
+    size_t i;
+
+    if (strcmp(driver, "ati-vga") || !module_object_class_by_name("radeon")) {
+        return driver;
+    }
+    model = qdict_get_try_str(opts, "model");
+    id = qdict_get_try_str(opts, "x-device-id");
+    for (i = 0; i < ARRAY_SIZE(models); i++) {
+        if ((model && !strcmp(model, models[i])) ||
+            (!model && id && !qemu_strtou64(id, NULL, 0, &dev_id) &&
+             dev_id == ids[i])) {
+            qdev_prop_alias_globals("ati-vga", "radeon");
+            return "radeon";
+        }
+    }
+    return driver;
+}
+
 DeviceState *qdev_device_add_from_qdict(const QDict *opts,
                                         bool from_json, Error **errp)
 {
@@ -671,6 +702,7 @@ DeviceState *qdev_device_add_from_qdict(const QDict *opts,
     }
 
     /* find driver */
+    driver = qdev_ati_vga_radeon(driver, opts);
     dc = qdev_get_device_class(&driver, errp);
     if (!dc) {
         return NULL;
