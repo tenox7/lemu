@@ -146,6 +146,7 @@
 #define MISC2_PLLCMD1  0x40
 #define MISC2_PLLCMD2  0x80
 #define W_EXTINT 15
+#define EXTINT_ZERO    0x02
 #define EXTINT_DCD     0x08
 #define EXTINT_SYNCINT 0x10
 #define EXTINT_CTSINT  0x20
@@ -170,13 +171,13 @@
 #define IVEC_LORXINTA  0x0c
 #define IVEC_LORXINTB  0x04
 #define IVEC_LOTXINTA  0x08
+#define IVEC_LOEXTINTA 0x0a
+#define IVEC_LOEXTINTB 0x02
 #define IVEC_HINOINT   0x60
 #define IVEC_HIRXINTA  0x30
 #define IVEC_HIRXINTB  0x20
 #define IVEC_HITXINTA  0x10
-#define IVEC_LOEXTINTA 0x0a
 #define IVEC_HIEXTINTA 0x50
-#define IVEC_LOEXTINTB 0x02
 #define IVEC_HIEXTINTB 0x40
 #define R_INTR    3
 #define INTR_EXTINTB   0x01
@@ -204,6 +205,7 @@ static void handle_kbd_command(ESCCChannelState *s, int val);
 static void sunmouse_send(ESCCChannelState *s);
 static int serial_can_receive(void *opaque);
 static void serial_receive_byte(ESCCChannelState *s, int ch);
+static void escc_update_ext(ESCCChannelState *s);
 
 static int reg_shift(ESCCState *s)
 {
@@ -409,12 +411,42 @@ static void escc_update_irq(ESCCChannelState *s)
 }
 
 /*
- * The external/status interrupt, for RR0's Break/Abort bit, the only
- * external/status source here. RR0 follows the line until a change
- * latches it with the interrupt enabled (WR1 bit 0 and WR15 bit 7): then
- * RR0 keeps what the guest is to see and the interrupt stays pending until
- * the guest resets the external/status interrupts. A change while latched
- * shows at that reset, as a new interrupt.
+ * The baud rate generator counts down from the time constant in WR12 and
+ * WR13 at the serial clock, then reloads and sets its zero count. WR14
+ * bits 7 to 5 start it: 000 stops it.
+ */
+static void escc_brg_reload(ESCCChannelState *s)
+{
+    uint32_t tc;
+
+    timer_del(s->brg_timer);
+    if ((s->wregs[W_MISC2] & 0xe0) == 0 || s->parent->frequency == 0) {
+        return;
+    }
+    tc = s->wregs[W_BRGLO] | (s->wregs[W_BRGHI] << 8);
+    s->brg_count = tc;
+    timer_mod(s->brg_timer,
+              qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+              (int64_t)(tc + 2) * NANOSECONDS_PER_SECOND /
+              s->parent->frequency);
+}
+
+static void escc_brg_expire(void *opaque)
+{
+    ESCCChannelState *s = opaque;
+
+    s->zero_count = true;
+    escc_brg_reload(s);
+    escc_update_ext(s);
+}
+
+/*
+ * The external/status interrupt: RR0's Break/Abort bit and the baud rate
+ * generator's zero count. RR0 follows the break line until a change
+ * latches it with the interrupt enabled (WR1 bit 0 and WR15 bit 7), or
+ * the zero count latches when WR15 bit 1 enables it. The interrupt stays
+ * pending until the guest resets the external/status interrupts; a change
+ * while latched shows at that reset, as a new interrupt.
  */
 static void escc_update_ext(ESCCChannelState *s)
 {
@@ -427,7 +459,27 @@ static void escc_update_ext(ESCCChannelState *s)
             s->ext_ip = true;
         }
     }
+    if (!s->ext_ip && s->zero_count &&
+        (s->wregs[W_EXTINT] & EXTINT_ZERO)) {
+        s->ext_ip = true;
+    }
     escc_update_irq(s);
+}
+
+/*
+ * The vector the chip puts on the bus: a board with one interrupt line
+ * for both channels asks every channel in turn.
+ */
+uint8_t escc_iack_vector(ESCCState *s)
+{
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (escc_update_irq_chn(&s->chn[i])) {
+            return s->chn[i].wregs[W_IVEC];
+        }
+    }
+    return 0;
 }
 
 /*
@@ -464,6 +516,7 @@ static void escc_reset_ext(ESCCChannelState *s)
         s->brk_wait = false;
     }
     s->ext_ip = false;
+    s->zero_count = false;
     escc_break_end(s);
     escc_update_ext(s);
 }
@@ -483,6 +536,10 @@ static void escc_reset_chn(ESCCChannelState *s)
     s->reg = 0;
     s->rx = s->tx = 0;
     s->rxint = s->txint = 0;
+    s->zero_count = false;
+    if (s->brg_timer) {
+        timer_del(s->brg_timer);
+    }
     s->rxint_under_svc = s->txint_under_svc = 0;
     s->e0_mode = s->led_mode = 0;
     bitmap_zero(s->sunkbd_down, ESCC_SUNKBD_KEYS);
@@ -507,6 +564,7 @@ static void escc_soft_reset_chn(ESCCChannelState *s)
     s->wregs[W_MISC2] &= MISC2_BRG_EN | MISC2_BRG_SRC |
                          MISC2_PLLCMD1 | MISC2_PLLCMD2;
     s->wregs[W_MISC2] |= MISC2_PLLCMD0;
+    escc_brg_reload(s);
     /* Enable most interrupts */
     s->wregs[W_EXTINT] = EXTINT_DCD | EXTINT_SYNCINT | EXTINT_CTSINT |
                          EXTINT_TXUNDRN | EXTINT_BRKINT;
@@ -738,6 +796,7 @@ static void escc_mem_write(void *opaque, hwaddr addr,
                 newreg |= CMD_HI;
                 break;
             case CMD_RES_EXT_INT:
+            case 0x18:
                 escc_reset_ext(s);
                 break;
             case CMD_CLR_TXINT:
@@ -813,6 +872,7 @@ static void escc_mem_write(void *opaque, hwaddr addr,
             s->wregs[s->reg] = val;
             s->rregs[s->reg] = val;
             escc_update_parameters(s);
+            escc_brg_reload(s);
             break;
         case W_MINTR:
             switch (val & MINTR_RST_MASK) {
@@ -836,6 +896,12 @@ static void escc_mem_write(void *opaque, hwaddr addr,
             break;
         default:
             break;
+        }
+        if (s->reg == W_MISC2) {
+            escc_brg_reload(s);
+        }
+        if (s->reg == W_EXTINT) {
+            escc_update_ext(s);
         }
         if (s->reg == 0) {
             s->reg = newreg;
@@ -913,6 +979,11 @@ static uint64_t escc_mem_read(void *opaque, hwaddr addr,
         }
         trace_escc_mem_readb_ctrl(CHN_C(s), s->reg, s->rregs[s->reg]);
         ret = s->rregs[s->reg];
+        /* Reading RR0 or RR15 clears the zero count interrupt */
+        if ((s->reg == R_STATUS || s->reg == R_EXTINT) && s->zero_count) {
+            s->zero_count = false;
+            escc_update_irq(s);
+        }
         s->reg = 0;
         return ret;
     case SERIAL_DATA:
@@ -1364,6 +1435,7 @@ static void escc_init1(Object *obj)
     for (i = 0; i < 2; i++) {
         sysbus_init_irq(dev, &s->chn[i].irq);
         s->chn[i].chn = 1 - i;
+        s->chn[i].parent = s;
     }
     s->chn[0].otherchn = &s->chn[1];
     s->chn[1].otherchn = &s->chn[0];
@@ -1385,12 +1457,14 @@ static void escc_realize(DeviceState *dev, Error **errp)
                           ESCC_SIZE << s->it_shift);
 
     for (i = 0; i < 2; i++) {
+        s->chn[i].clock = s->frequency / 2;
+        s->chn[i].brg_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
+                                           escc_brg_expire, &s->chn[i]);
         s->chn[i].brk_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                            escc_break_timer, &s->chn[i]);
         s->chn[i].tx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL,
                                           escc_tx_timer, &s->chn[i]);
         if (qemu_chr_fe_backend_connected(&s->chn[i].chr)) {
-            s->chn[i].clock = s->frequency / 2;
             qemu_chr_fe_set_handlers(&s->chn[i].chr, serial_can_receive,
                                      serial_receive1, serial_event, NULL,
                                      &s->chn[i], NULL, true);
