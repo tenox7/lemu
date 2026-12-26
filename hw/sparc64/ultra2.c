@@ -791,9 +791,18 @@ static void ultra2_init(MachineState *machine)
     ultra2_zs(ZS_BASE, qdev_get_gpio_in(zs_or, 1), true, false);
 }
 
-/* Solaris' format takes the geometry of an unlabelled disk from this page */
+/*
+ * Solaris' format takes the geometry of an unlabelled disk from this page.
+ * The floppy driver of Solaris 2.6 resets the chip first and then goes to
+ * sleep for the interrupt. OpenBoot calls the drive unit 1 in its commands,
+ * and selects drive 0 in the DOR. It reads one sector and leaves the rest of
+ * the track to an overrun.
+ */
 static GlobalProperty ultra2_props[] = {
     { "scsi-hd", "quirk_mode_page_format_device", "on" },
+    { "sun-fdtwo", "reset-latency-us", "500" },
+    { "sun-fdtwo", "dor-selects-drive", "on" },
+    { "sun-fdtwo", "overrun-us", "20000" },
 };
 
 static bool ultra2_get_idle_halt(Object *obj, Error **errp)

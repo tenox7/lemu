@@ -49,6 +49,13 @@
 #define CG6_RAM(x, y)   SBUS(2, 0x800000 + (y) * 1152 + (x))
 
 #define LED             SBUS(0xf, 0x1a00000)
+#define AUXIO           SBUS(0xf, 0x1900000)
+#define FD(r)           (SBUS(0xf, 0x1400000) + (r))
+#define FD_SRA          0
+#define FD_DOR          2
+#define FD_MSR          4       /* the rate and reset register in writes */
+#define FD_DATA         5
+#define FD_SIZE         (2880 * 512)
 
 #define SC_CTRL_POR     0x80000000U
 #define SC_CTRL_B_POR   0x10000000U
@@ -624,6 +631,115 @@ static void test_cg6(void)
     qtest_quit(qts);
 }
 
+static void fd_cmd(QTestState *qts, const uint8_t *cmd, unsigned len)
+{
+    for (unsigned i = 0; i < len; i++) {
+        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xc0, ==, 0x80);
+        qtest_writeb(qts, FD(FD_DATA), cmd[i]);
+    }
+}
+
+static void fd_result(QTestState *qts, uint8_t *res, unsigned len)
+{
+    for (unsigned i = 0; i < len; i++) {
+        /* the result phase, not the data of a transfer (NDMA) */
+        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xd0);
+        res[i] = qtest_readb(qts, FD(FD_DATA));
+    }
+    g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0x80);
+}
+
+static void test_floppy(void)
+{
+    static const uint8_t specify[] = { 0x03, 0xc2, 0x33 };
+    static const uint8_t configure[] = { 0x13, 0x00, 0x58, 0x00 };
+    static const uint8_t dumpreg[] = { 0x0e };
+    static const uint8_t seek[] = { 0x0f, 0x01, 0x02 };
+    static const uint8_t sensei[] = { 0x08 };
+    static const uint8_t rd[] = { 0xe6, 0, 0, 0, 3, 2, 18, 0x1b, 0xff };
+    static const uint8_t wr[] = { 0xc5, 0, 0, 0, 5, 2, 18, 0x1b, 0xff };
+    g_autofree char *path = NULL;
+    g_autofree uint8_t *img = g_malloc(FD_SIZE);
+    uint8_t res[10], sector[1024];
+    QTestState *qts;
+    int fd = g_file_open_tmp("ultra2-fd-XXXXXX", &path, NULL);
+
+    /* bytes that would be an error if they were taken for a status */
+    memset(img, 0xc5, FD_SIZE);
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(write(fd, img, FD_SIZE), ==, FD_SIZE);
+
+    qts = qtest_initf("-M ultra2 -drive file=%s,if=floppy,format=raw", path);
+
+    /* the interrupt comes some time after a reset, for Solaris 2.6 */
+    qtest_writeb(qts, FD(FD_DOR), 0x04);
+    qtest_writeb(qts, FD(FD_MSR), 0x80);
+    g_assert_cmphex(qtest_readb(qts, FD(FD_SRA)) & 0x80, ==, 0);
+    qtest_clock_step(qts, 1000 * 1000);
+    g_assert_cmphex(qtest_readb(qts, FD(FD_SRA)) & 0x80, ==, 0x80);
+    qtest_writeb(qts, FD(FD_MSR), 0);
+
+    /* OpenBoot reads back what it wrote */
+    fd_cmd(qts, specify, sizeof(specify));
+    fd_cmd(qts, configure, sizeof(configure));
+    fd_cmd(qts, dumpreg, sizeof(dumpreg));
+    fd_result(qts, res, 10);
+    g_assert_cmphex(res[4], ==, 0xc2);
+    g_assert_cmphex(res[5], ==, 0x33);
+    g_assert_cmphex(res[8], ==, 0x58);
+
+    /* one sector, then TC. The DMA bit is on, but there is no DMA */
+    qtest_writeb(qts, FD(FD_DOR), 0x1c);
+    fd_cmd(qts, rd, sizeof(rd));
+    for (int i = 0; i < 512; i++) {
+        g_assert_cmphex(qtest_readb(qts, FD(FD_DATA)), ==, 0xc5);
+    }
+    qtest_writeb(qts, AUXIO, 2);
+    qtest_writeb(qts, AUXIO, 0);
+    fd_result(qts, res, 7);
+    g_assert_cmphex(res[0] & 0xc0, ==, 0);
+    g_assert_cmphex(res[5], ==, 4);
+
+    /* OpenBoot takes one sector, and waits for the overrun */
+    fd_cmd(qts, rd, sizeof(rd));
+    for (int i = 0; i < 512; i++) {
+        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xf0);
+        qtest_readb(qts, FD(FD_DATA));
+    }
+    g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xf0);
+    qtest_clock_step(qts, 50 * 1000 * 1000);
+    fd_result(qts, res, 7);
+    g_assert_cmphex(res[0] & 0xc0, ==, 0x40);
+    g_assert_cmphex(res[1], ==, 0x10);
+
+    /* OpenBoot's unit is 1, but the DOR has the drive: a seek to track 2 */
+    fd_cmd(qts, seek, sizeof(seek));
+    fd_cmd(qts, sensei, sizeof(sensei));
+    fd_result(qts, res, 2);
+    g_assert_cmphex(res[0], ==, 0x21);
+    g_assert_cmphex(res[1], ==, 2);
+
+    /* TC in a sector that is written: the rest of it is zeros */
+    fd_cmd(qts, wr, sizeof(wr));
+    for (int i = 0; i < 100; i++) {
+        qtest_writeb(qts, FD(FD_DATA), 0x11);
+    }
+    qtest_writeb(qts, AUXIO, 2);
+    qtest_writeb(qts, AUXIO, 0);
+    fd_result(qts, res, 7);
+    g_assert_cmphex(res[0] & 0xc0, ==, 0);
+    g_assert_cmphex(res[5], ==, 6);
+    qtest_quit(qts);
+
+    g_assert_cmpint(pread(fd, sector, 1024, 4 * 512), ==, 1024);
+    g_assert_cmphex(sector[99], ==, 0x11);
+    g_assert_cmphex(sector[100], ==, 0);
+    g_assert_cmphex(sector[511], ==, 0);
+    g_assert_cmphex(sector[512], ==, 0xc5);
+    close(fd);
+    unlink(path);
+}
+
 /* the arrow of Solaris: plane 1 is the mask, and color 0 is never set */
 static void test_creator_cursor(void)
 {
@@ -683,6 +799,7 @@ int main(int argc, char **argv)
     qtest_add_func("/ultra2/creator-retrace", test_creator_retrace);
     qtest_add_func("/ultra2/creator-cursor", test_creator_cursor);
     qtest_add_func("/ultra2/cg6", test_cg6);
+    qtest_add_func("/ultra2/floppy", test_floppy);
 
     return g_test_run();
 }

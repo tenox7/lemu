@@ -34,6 +34,11 @@ an installed disk.
 - NVRAM: without a file each start gets OpenBoot's defaults. To keep
   `setenv` and `nvalias`, give it 8 KB of zeros (`truncate -s 8192 nvram.bin`):
   `-drive file=nvram.bin,if=none,id=nv,format=raw -global sysbus-m48t59.drive=nv`.
+- Floppy: `-drive file=disk.img,if=floppy,format=raw`, a 1.44 MB image (1474560
+  bytes). `change floppy0 other.img raw` in the monitor puts in another one. In
+  Solaris it is `/dev/rdiskette`; stop the volume manager first
+  (`/etc/init.d/volmgt stop`) or use it through `volcheck`. A 2.6 installed
+  without the drive's device files gets them with `drvconfig -i fd; devlinks`.
 - `boot cdrom` in OpenBoot is SCSI target 6, `boot disk` target 0.
 
 ## The machine
@@ -203,7 +208,10 @@ On an Apple M-series Mac:
   starts. Without it the screen stayed dark.
 - A restart from Solaris on the Creator used to stop in OpenBoot with a dark
   screen: it waits for "all sent" in the serial port's RR1, which a reset cleared.
-- Floppy: a 1.44 MB image read on Solaris 9 matches. Not written to.
+- Floppy, 1.44 MB: Solaris 2.6 to 10, NetBSD, OpenBSD and Debian read an
+  image, get another one with `change`, and write it; both match byte for byte.
+  On 2.6, 7, 8 and 9 also `fdformat`, and a UFS made with `newfs`. OpenBoot's
+  `test floppy` succeeds. FreeBSD has no driver for this drive.
 - The pointer on the Creator: black with a white outline. The outline was black
   too, because the mask's plane alone took color 0, which Solaris never sets.
 - NVRAM file: a variable set in Solaris is there at the next start.
@@ -245,6 +253,8 @@ On an Apple M-series Mac:
 - X on NetBSD with the cg6: only tried with the console on ttya, where it does
   not start.
 - Creator: 2D only. No 3D pipeline (OpenGL).
+- Floppy: `fdformat` does not clear the image, and `eject` leaves it in the
+  drive. Booting from a floppy and 720 KB images are not tested.
 - Sound: recording is not tested.
 - Parallel port: Solaris finds it, nothing was printed.
 - Other SBus cards: there is no way to add one.
