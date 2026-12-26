@@ -1,0 +1,805 @@
+/*
+ * QTest: the Sun Ultra 2 machine's own devices
+ *
+ * Nothing runs on the CPU: the test drives the registers of the SYSIO
+ * bridge, the system controller and the FAS366 itself. Only the test of
+ * the interrupt vectors runs a small PROM of its own.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+
+#include "qemu/osdep.h"
+#include "libqtest.h"
+#include "qemu/bswap.h"
+#include "qemu/units.h"
+
+#define SYSIO           0x1fe00000000ULL
+#define IOMMU_CTRL      (SYSIO + 0x2400)
+#define IOMMU_TSB       (SYSIO + 0x2408)
+#define STRBUF_FSYNC    (SYSIO + 0x2810)
+#define SCSI_IMAP       (SYSIO + 0x3000)
+#define TIMER0_IMAP     (SYSIO + 0x3060)
+#define GFX_IMAP        (SYSIO + 0x3090)
+#define TIMER0_ICLR     (SYSIO + 0x3860)
+#define TIMER0_COUNT    (SYSIO + 0x3c00)
+#define TIMER0_LIMIT    (SYSIO + 0x3c08)
+#define OBIO_INT_DIAG   (SYSIO + 0x4808)
+#define ZS_STATE_SHIFT  10
+
+#define IMAP_VALID      0x80000000U
+#define TIMER_IEN       0x80000000U
+#define TIMER_RELOAD    0x40000000U
+
+#define UPA_PORT(n)     (0x1c000000000ULL + (n) * 0x200000000ULL)
+#define SBUS(slot, off) (0x1ff00000000ULL + (slot) * 0x10000000ULL + (off))
+#define ZS_CTRL_A       SBUS(0xf, 0x1100004)
+#define FAS_DMA         SBUS(0xe, 0x8800000)
+#define FAS_REG(r)      (SBUS(0xe, 0x8810000) + (r) * 4)
+#define BPP_CSR         SBUS(0xe, 0xc800000)
+#define NVRAM           SBUS(0xf, 0x1200000)
+#define SC_INDEX        SBUS(0xf, 0x1300000)
+#define SC_DATA         SBUS(0xf, 0x1300004)
+#define PLL             SBUS(0xf, 0x1304000)
+
+#define FFB             0x1fc00000000ULL
+#define FFB_FBC(r)      (FFB + 0x600000 + (r))
+#define FFB_DFB24(x, y) (FFB + 0x2000000 + (y) * 8192 + (x) * 4)
+
+#define CG6_FBC(r)      SBUS(2, 0x700000 + (r))
+#define CG6_RAM(x, y)   SBUS(2, 0x800000 + (y) * 1152 + (x))
+
+#define LED             SBUS(0xf, 0x1a00000)
+#define AUXIO           SBUS(0xf, 0x1900000)
+#define FD(r)           (SBUS(0xf, 0x1400000) + (r))
+#define FD_SRA          0
+#define FD_DOR          2
+#define FD_MSR          4       /* the rate and reset register in writes */
+#define FD_DATA         5
+#define FD_SIZE         (2880 * 512)
+
+#define SC_CTRL_POR     0x80000000U
+#define SC_CTRL_B_POR   0x10000000U
+
+#define DMA_INTPEND     0x00000001U
+#define DMA_ERRPEND     0x00000002U
+#define DMA_INTEN       0x00000010U
+#define DMA_WRITE       0x00000100U
+#define DMA_ENDVMA      0x00000200U
+#define DMA_RESET       0x00000080U
+
+#define FAS_TCLO        0x0
+#define FAS_TCMID       0x1
+#define FAS_FIFO        0x2
+#define FAS_CMD         0x3
+#define FAS_STAT        0x4
+#define FAS_INTR        0x5
+#define FAS_FLAGS       0x7
+#define FAS_STAT2       0x9
+#define FAS_ID          0xe
+
+#define CMD_DMA         0x80
+#define CMD_TI          0x10
+#define CMD_ICCS        0x11
+#define CMD_MSGACC      0x12
+#define CMD_SELATN      0x42
+
+/* where the test keeps things in the RAM, and the DVMA address it uses */
+#define TSB             0x100000
+#define CMDBUF          0x200000
+#define DATABUF         0x202000
+#define DVMA            0xff800000U
+#define DVMA_CMD        (DVMA + (CMDBUF - 0x200000))
+#define DVMA_DATA       (DVMA + (DATABUF - 0x200000))
+
+static QTestState *start(const char *args)
+{
+    return qtest_initf("-machine ultra2 -nographic -serial null %s", args);
+}
+
+static uint32_t sc_control(QTestState *qts)
+{
+    qtest_writeb(qts, SC_INDEX, 0);
+    return qtest_readl(qts, SC_DATA);
+}
+
+static void test_memory(void)
+{
+    QTestState *qts = start("-m 512");
+
+    qtest_writeq(qts, 0x1ffffff8, 0x0123456789abcdefULL);
+    g_assert_cmphex(qtest_readq(qts, 0x1ffffff8), ==, 0x0123456789abcdefULL);
+    /* an empty group of DIMMs keeps nothing, and gives no error */
+    qtest_writeq(qts, 0x20000000, 0x0123456789abcdefULL);
+    g_assert_cmphex(qtest_readq(qts, 0x20000000), ==, 0);
+    qtest_quit(qts);
+}
+
+/* Loading the clock synthesizer resets the machine, and SC_CONTROL says so */
+static void test_reset_reason(void)
+{
+    QTestState *qts = start("");
+
+    g_assert_cmphex(sc_control(qts), ==, SC_CTRL_POR);
+    qtest_writeb(qts, PLL, 0);
+    qtest_qmp_eventwait(qts, "RESET");
+    g_assert_cmphex(sc_control(qts), ==, SC_CTRL_B_POR);
+    qtest_system_reset(qts);
+    g_assert_cmphex(sc_control(qts), ==, SC_CTRL_POR);
+    qtest_quit(qts);
+}
+
+/* OpenBoot's variables: the defaults, and what -prom-env sets */
+/* RR1 of ttya: OpenBoot waits for "all sent" when a guest restarts */
+static void test_zs_all_sent(void)
+{
+    QTestState *qts = start("");
+
+    qtest_writeb(qts, ZS_CTRL_A, 1);
+    g_assert_cmphex(qtest_readb(qts, ZS_CTRL_A), ==, 0x07);
+    qtest_system_reset(qts);
+    qtest_writeb(qts, ZS_CTRL_A, 1);
+    g_assert_cmphex(qtest_readb(qts, ZS_CTRL_A), ==, 0x07);
+    qtest_quit(qts);
+}
+
+static void test_nvram(void)
+{
+    QTestState *qts = start("-prom-env auto-boot?=false "
+                            "-prom-env boot-device=disk3");
+    char dev[6] = { 0 };
+
+    g_assert_cmphex(qtest_readb(qts, NVRAM + 1), ==, 0);    /* diag-switch? */
+    g_assert_cmphex(qtest_readb(qts, NVRAM + 0x5d3), ==, 0);
+    g_assert_cmpint(qtest_readb(qts, NVRAM + 0x2ca), ==, 5);
+    for (int i = 0; i < 5; i++) {
+        dev[i] = qtest_readb(qts, NVRAM + 0x2cb + i);
+    }
+    g_assert_cmpstr(dev, ==, "disk3");
+    /* the IDPROM: format 1, sun4u */
+    g_assert_cmphex(qtest_readb(qts, NVRAM + 0x1fd8), ==, 0x01);
+    g_assert_cmphex(qtest_readb(qts, NVRAM + 0x1fd9), ==, 0x80);
+    qtest_quit(qts);
+}
+
+/* OpenBoot makes hm-rev of this: 0x22, a FEPS that Solaris 10 takes */
+static void test_feps_revision(void)
+{
+    QTestState *qts = start("");
+    uint32_t csr = qtest_readl(qts, BPP_CSR);
+
+    g_assert_cmphex(((csr >> 28) << 4) | ((csr >> 15) & 7), ==, 0x22);
+    qtest_quit(qts);
+}
+
+/*
+ * The flag that says a flush is done is 32 bits at any such address for
+ * Solaris; its neighbours are other flags.
+ */
+static void test_strbuf_flush(void)
+{
+    QTestState *qts = start("");
+
+    qtest_writeq(qts, STRBUF_FSYNC, 0x300014);
+    g_assert_cmphex(qtest_readl(qts, 0x300014), !=, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x300010), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x300018), ==, 0);
+    g_assert_cmphex(qtest_readl(qts, 0x300000), ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_timer(void)
+{
+    QTestState *qts = start("");
+
+    qtest_writeq(qts, TIMER0_LIMIT, 0);
+    qtest_writeq(qts, TIMER0_COUNT, 0);
+    qtest_clock_step(qts, 5000 * 1000);
+    g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 5000);
+
+    /* a reload zeroes the count, and the count starts over at the limit */
+    qtest_writeq(qts, TIMER0_LIMIT, TIMER_IEN | TIMER_RELOAD | 1000);
+    g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 0);
+    qtest_clock_step(qts, 999 * 1000);
+    g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 999);
+    qtest_quit(qts);
+}
+
+static void map_dvma(QTestState *qts)
+{
+    /* an 8 MB TSB: a page of commands, and a page of data */
+    qtest_writeq(qts, TSB, 0x8000000000000002ULL | CMDBUF);
+    qtest_writeq(qts, TSB + 8, 0x8000000000000002ULL | DATABUF);
+    qtest_writeq(qts, IOMMU_TSB, TSB);
+    qtest_writeq(qts, IOMMU_CTRL, 1);
+}
+
+static void fas_wait_irq(QTestState *qts)
+{
+    for (int i = 0; i < 1000; i++) {
+        if (qtest_readl(qts, FAS_DMA) & DMA_INTPEND) {
+            return;
+        }
+        qtest_clock_step(qts, 100000);
+        g_usleep(1000);
+    }
+    g_assert_not_reached();
+}
+
+/*
+ * As Sun's driver does: reset the DMA engine, which is still enabled from the
+ * last transfer, then the count, the command, and the engine again.
+ */
+static void fas_dma_cmd(QTestState *qts, uint8_t cmd, uint32_t addr,
+                        uint32_t len, bool to_memory)
+{
+    qtest_writel(qts, FAS_DMA, DMA_RESET);
+    qtest_writel(qts, FAS_DMA, 0);
+    qtest_writeb(qts, FAS_REG(FAS_TCLO), len);
+    qtest_writeb(qts, FAS_REG(FAS_TCMID), len >> 8);
+    qtest_writeb(qts, FAS_REG(FAS_ID), len >> 16);
+    qtest_writeb(qts, FAS_REG(FAS_CMD), cmd | CMD_DMA);
+    qtest_writel(qts, FAS_DMA + 8, len);
+    qtest_writel(qts, FAS_DMA + 4, addr);
+    qtest_writel(qts, FAS_DMA, DMA_INTEN | DMA_ENDVMA |
+                               (to_memory ? DMA_WRITE : 0));
+}
+
+static void test_fas366_inquiry(void)
+{
+    static const uint8_t cmd[] = { 0x80, 0x12, 0, 0, 0, 36, 0 };
+    /* target 9: only a wide controller has it */
+    QTestState *qts = start("-blockdev null-co,node-name=d0,size=1048576,"
+                            "read-zeroes=on -device scsi-hd,drive=d0,"
+                            "scsi-id=9,vendor=LEMU");
+    char vendor[5] = { 0 };
+
+    map_dvma(qts);
+    /* the family of the FAS366, which Linux looks for */
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_ID)) >> 3, ==, 0x0a);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT2)), ==, 0x80);
+
+    qtest_memwrite(qts, CMDBUF, cmd, sizeof(cmd));
+    qtest_writeb(qts, FAS_REG(FAS_STAT), 9);
+    fas_dma_cmd(qts, CMD_SELATN, DVMA_CMD, sizeof(cmd), false);
+    fas_wait_irq(qts);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT)) & 7, ==, 1);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x18);
+
+    fas_dma_cmd(qts, CMD_TI, DVMA_DATA, 36, true);
+    fas_wait_irq(qts);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT)) & 7, ==, 3);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x10);
+    qtest_memread(qts, DATABUF + 8, vendor, 4);
+    g_assert_cmpstr(vendor, ==, "LEMU");
+    g_assert_cmphex(qtest_readl(qts, FAS_DMA) & DMA_ERRPEND, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, FAS_DMA + 4), ==, DVMA_DATA + 36);
+
+    /* the status and the message: two bytes, counted as such when narrow */
+    qtest_writeb(qts, FAS_REG(FAS_CMD), CMD_ICCS);
+    fas_wait_irq(qts);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x08);
+    /* status and message are one word of the FIFO, also when half read */
+    g_assert_cmpint(qtest_readb(qts, FAS_REG(FAS_FLAGS)), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT2)), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_FIFO)), ==, 0);
+    g_assert_cmpint(qtest_readb(qts, FAS_REG(FAS_FLAGS)), ==, 1);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_FIFO)), ==, 0);
+    qtest_writeb(qts, FAS_REG(FAS_CMD), CMD_MSGACC);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x20);
+    qtest_quit(qts);
+}
+
+/* the CPU writes the command to the FIFO, a pad byte after each byte */
+static void test_fas366_fifo(void)
+{
+    static const uint8_t cmd[] = { 0x80, 0x12, 0, 0, 0, 36, 0 };
+    QTestState *qts = start("-blockdev null-co,node-name=d0,size=1048576,"
+                            "read-zeroes=on -device scsi-hd,drive=d0,"
+                            "scsi-id=9");
+
+    qtest_writeb(qts, FAS_REG(FAS_STAT), 9);
+    for (int i = 0; i < sizeof(cmd); i++) {
+        qtest_writeb(qts, FAS_REG(FAS_FIFO), cmd[i]);
+        qtest_writeb(qts, FAS_REG(FAS_FIFO), 0xff);
+    }
+    qtest_writeb(qts, FAS_REG(FAS_CMD), CMD_SELATN);
+    fas_wait_irq(qts);
+    /* data in: the INQUIRY was understood */
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_STAT)) & 7, ==, 1);
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x18);
+    qtest_quit(qts);
+}
+
+/* DMA to a page the IOMMU doesn't map ends in an error, not in the RAM */
+static void test_fas366_dma_error(void)
+{
+    QTestState *qts = start("");
+
+    map_dvma(qts);
+    qtest_writeb(qts, FAS_REG(FAS_STAT), 0);
+    fas_dma_cmd(qts, CMD_SELATN, DVMA + 0x10000, 7, false);
+    /* no such target: the selection fails without DMA */
+    g_assert_cmphex(qtest_readb(qts, FAS_REG(FAS_INTR)), ==, 0x20);
+    g_assert_cmphex(qtest_readl(qts, FAS_DMA) & DMA_ERRPEND, ==, 0);
+    qtest_quit(qts);
+
+    qts = start("-blockdev null-co,node-name=d0,size=1048576,read-zeroes=on "
+                "-device scsi-hd,drive=d0,scsi-id=0");
+    map_dvma(qts);
+    qtest_writeb(qts, FAS_REG(FAS_STAT), 0);
+    fas_dma_cmd(qts, CMD_SELATN, DVMA + 0x10000, 7, false);
+    g_assert_cmphex(qtest_readl(qts, FAS_DMA) & DMA_ERRPEND, !=, 0);
+    qtest_quit(qts);
+}
+
+/* the serial chip is quiet until WR9 has the master interrupt enable */
+static void test_zs_master_ie(void)
+{
+    QTestState *qts = start("");
+
+    qtest_writeb(qts, ZS_CTRL_A, 9);
+    qtest_writeb(qts, ZS_CTRL_A, 0xc0);
+    qtest_writeb(qts, ZS_CTRL_A, 5);
+    qtest_writeb(qts, ZS_CTRL_A, 0x68);
+    qtest_writeb(qts, ZS_CTRL_A, 1);
+    qtest_writeb(qts, ZS_CTRL_A, 0x02);
+    qtest_writeb(qts, ZS_CTRL_A + 2, 'a');
+    g_assert_cmphex(qtest_readq(qts, OBIO_INT_DIAG) >> ZS_STATE_SHIFT & 3, ==, 0);
+    qtest_writeb(qts, ZS_CTRL_A, 9);
+    qtest_writeb(qts, ZS_CTRL_A, 0x08);
+    g_assert_cmphex(qtest_readq(qts, OBIO_INT_DIAG) >> ZS_STATE_SHIFT & 3, ==, 1);
+    qtest_quit(qts);
+}
+
+/* OpenBoot looks for the CPUs at their UPA ports, and chooses with the LED */
+/*
+ * A CPU keeps the vectors sent to it while it still holds one: a sender
+ * must not get a NACK just because the other CPU is slow, as OpenBSD can
+ * miss it. The PROM sends the CPU's own port more vectors than it can hold,
+ * without taking any, and then takes them all.
+ */
+#define IVEC_HELD       17              /* the receive register and the queue */
+#define IVEC_SENT       (IVEC_HELD + 1)
+#define IVEC_RAM        0x800
+#define IVEC_DONE       0x7f8
+#define PROM_SIZE       (1 * MiB)
+
+#define G(n)            (n)
+#define O(n)            (8 + (n))
+#define OP3(op3, rd, rs1)       ((3U << 30) | ((rd) << 25) | ((op3) << 19) | \
+                                 ((rs1) << 14))
+#define LDXA(rs1, asi, rd)      (OP3(0x1b, rd, rs1) | ((asi) << 5))
+#define STXA(rd, rs1, asi)      (OP3(0x1e, rd, rs1) | ((asi) << 5))
+#define STX(rd, rs1, imm)       (OP3(0x0e, rd, rs1) | (1 << 13) | (imm))
+#define ADD(rs1, imm, rd)       ((2U << 30) | ((rd) << 25) | ((rs1) << 14) | \
+                                 (1 << 13) | (imm))
+#define CMP(rs1, imm)           (ADD(rs1, imm, 0) | (0x14 << 19))
+#define BICC(cond, disp)        (((cond) << 25) | (2 << 22) | \
+                                 ((disp) & 0x3fffff))
+#define NOP                     0x01000000
+
+static void test_ivec_queue(void)
+{
+    static const uint32_t code[] = {
+        ADD(G(0), 0x40, G(1)),
+        ADD(G(0), 0x50, G(2)),
+        ADD(G(0), 0x60, G(3)),
+        ADD(G(0), 0x70, G(4)),
+        ADD(G(0), IVEC_RAM, O(1)),
+        ADD(G(0), 1, O(2)),
+        /* send: the number of the vector as its data, note the status */
+        STXA(O(2), G(1), 0x77),
+        STXA(O(2), G(2), 0x77),
+        STXA(O(2), G(3), 0x77),
+        STXA(G(0), G(4), 0x77),
+        LDXA(G(0), 0x48, O(3)),
+        STX(O(3), O(1), 0),
+        ADD(O(1), 8, O(1)),
+        ADD(O(2), 1, O(2)),
+        CMP(O(2), IVEC_SENT + 1),
+        BICC(9, -9),
+        NOP,
+        /* take: note the receive status and the last data word */
+        ADD(G(0), 1, O(2)),
+        LDXA(G(0), 0x49, O(3)),
+        STX(O(3), O(1), 0),
+        LDXA(G(3), 0x7f, O(3)),
+        STX(O(3), O(1), 8),
+        STXA(G(0), G(0), 0x49),
+        ADD(O(1), 16, O(1)),
+        ADD(O(2), 1, O(2)),
+        CMP(O(2), IVEC_SENT + 1),
+        BICC(9, -8),
+        NOP,
+        STX(O(2), G(0), IVEC_DONE),
+        BICC(8, 0),
+        NOP,
+    };
+    g_autofree uint8_t *prom = g_malloc0(PROM_SIZE);
+    g_autofree char *path = NULL;
+    uint64_t addr = IVEC_RAM;
+    QTestState *qts;
+    int fd;
+
+    memcpy(prom, "OBMD", 4);
+    for (int i = 0; i < ARRAY_SIZE(code); i++) {
+        stl_be_p(prom + 0x20 + i * 4, code[i]);
+    }
+    fd = g_file_open_tmp("ultra2-prom-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(write(fd, prom, PROM_SIZE), ==, PROM_SIZE);
+    close(fd);
+
+    qts = qtest_initf("-M ultra2 -accel tcg -nographic -serial null -bios %s",
+                      path);
+    for (int i = 0; i < 1000 && !qtest_readq(qts, IVEC_DONE); i++) {
+        g_usleep(10000);
+    }
+    g_assert_cmphex(qtest_readq(qts, IVEC_DONE), ==, IVEC_SENT + 1);
+
+    for (int i = 1; i <= IVEC_SENT; i++, addr += 8) {
+        /* NACK only for the one that does not fit */
+        g_assert_cmphex(qtest_readq(qts, addr), ==, i > IVEC_HELD ? 2 : 0);
+    }
+    for (int i = 1; i <= IVEC_SENT; i++, addr += 16) {
+        g_assert_cmphex(qtest_readq(qts, addr), ==, i > IVEC_HELD ? 0 : 0x20);
+        if (i <= IVEC_HELD) {
+            g_assert_cmphex(qtest_readq(qts, addr + 8), ==, i);
+        }
+    }
+    qtest_quit(qts);
+    unlink(path);
+}
+
+static void test_two_cpus(void)
+{
+    QTestState *qts = qtest_init("-M ultra2 -nographic -serial null -smp 2");
+
+    g_assert_cmphex(qtest_readq(qts, UPA_PORT(0)) >> 56, ==, 0xfc);
+    g_assert_cmphex(qtest_readq(qts, UPA_PORT(1)) >> 56, ==, 0xfc);
+    qtest_writeb(qts, LED, 0xff);
+    g_assert_cmphex(qtest_readb(qts, LED), ==, 0xff);
+    qtest_writeb(qts, LED, 0);
+    g_assert_cmphex(qtest_readb(qts, LED), ==, 0);
+    qtest_quit(qts);
+}
+
+static void ffb_fbc(QTestState *qts, unsigned reg, uint32_t val)
+{
+    qtest_writel(qts, FFB_FBC(reg), val);
+}
+
+static uint32_t ffb_red(QTestState *qts, unsigned x, unsigned y)
+{
+    return qtest_readl(qts, FFB_DFB24(x, y)) & 0xff;
+}
+
+/* Fill as Solaris' X server does: X1 and Y1 are the first ones outside */
+static void ffb_fill(QTestState *qts, unsigned x, unsigned y, unsigned x1,
+                     unsigned y1, uint32_t colour)
+{
+    ffb_fbc(qts, 0x208, colour);
+    ffb_fbc(qts, 0x300, 9);
+    ffb_fbc(qts, 0x060, 2);
+    ffb_fbc(qts, 0x068, y);
+    ffb_fbc(qts, 0x06c, x);
+    ffb_fbc(qts, 0x070, y1 - (y & ~3));
+    ffb_fbc(qts, 0x064, x1 - (x & ~7));
+}
+
+static void test_creator(void)
+{
+    QTestState *qts = qtest_init("-M ultra2,creator=on");
+
+    /* the planes of buffer A, one colour, no clip */
+    ffb_fbc(qts, 0x200, 0x0080180f);
+    ffb_fbc(qts, 0x254, 0x201c7057);
+    ffb_fbc(qts, 0x258, 0x00000083);
+    ffb_fbc(qts, 0x290, 0xffffffff);
+
+    ffb_fill(qts, 0, 0, 64, 64, 1);
+    ffb_fill(qts, 13, 7, 21, 9, 2);
+    g_assert_cmphex(ffb_red(qts, 13, 7), ==, 2);
+    g_assert_cmphex(ffb_red(qts, 20, 8), ==, 2);
+    g_assert_cmphex(ffb_red(qts, 12, 7), ==, 1);
+    g_assert_cmphex(ffb_red(qts, 21, 8), ==, 1);
+    g_assert_cmphex(ffb_red(qts, 20, 9), ==, 1);
+
+    /* a clip rectangle, and another one added to it */
+    ffb_fbc(qts, 0x220, 0x00100010);
+    ffb_fbc(qts, 0x224, 0x00130013);
+    ffb_fbc(qts, 0x2a0, 0x00200020);
+    ffb_fbc(qts, 0x2a4, 0x00230023);
+    for (unsigned r = 0x2a8; r < 0x2c0; r += 8) {
+        ffb_fbc(qts, r, 0x00010001);
+        ffb_fbc(qts, r + 4, 0);
+    }
+    ffb_fbc(qts, 0x200, 0x000c2000);
+    ffb_fill(qts, 0, 0, 64, 64, 3);
+    g_assert_cmphex(ffb_red(qts, 0x10, 0x13), ==, 3);
+    g_assert_cmphex(ffb_red(qts, 0x23, 0x20), ==, 3);
+    g_assert_cmphex(ffb_red(qts, 0x14, 0x13), ==, 1);
+    g_assert_cmphex(ffb_red(qts, 0x1f, 0x20), ==, 1);
+    ffb_fbc(qts, 0x200, 0x00041000);
+
+    /* the diamond of a CDE toggle: the last vertex has registers of its own */
+    ffb_fbc(qts, 0x208, 4);
+    ffb_fbc(qts, 0x300, 7);
+    ffb_fbc(qts, 0x060, 40);
+    ffb_fbc(qts, 0x064, 47);
+    ffb_fbc(qts, 0x070, 47);
+    ffb_fbc(qts, 0x074, 54);
+    ffb_fbc(qts, 0x060, 54);
+    ffb_fbc(qts, 0x064, 47);
+    ffb_fbc(qts, 0x050, 47);
+    ffb_fbc(qts, 0x054, 40);
+    g_assert_cmphex(ffb_red(qts, 47, 41), ==, 4);
+    g_assert_cmphex(ffb_red(qts, 40, 47), ==, 4);
+    g_assert_cmphex(ffb_red(qts, 53, 47), ==, 4);
+    g_assert_cmphex(ffb_red(qts, 54, 47), ==, 1);
+    g_assert_cmphex(ffb_red(qts, 47, 54), ==, 1);
+    g_assert_cmphex(ffb_red(qts, 41, 41), ==, 1);
+
+    qtest_quit(qts);
+}
+
+static void cg6_fbc(QTestState *qts, unsigned reg, uint32_t val)
+{
+    qtest_writel(qts, CG6_FBC(reg), val);
+}
+
+/* A shape is drawn by a read, once for every clip rectangle */
+/*
+ * The vertical retrace interrupt: the X servers of Solaris 2.6 and 7 wait for
+ * it without a limit when they load the window ID table.
+ */
+static void test_creator_retrace(void)
+{
+    QTestState *qts = qtest_init("-M ultra2,creator=on");
+    const uint64_t ucsr = FFB_FBC(0x900);
+
+    /* Solaris 2.6 sets the low half of the mapping register by itself */
+    qtest_writel(qts, GFX_IMAP + 4, 0x80000785);
+    g_assert_cmphex(qtest_readq(qts, GFX_IMAP), ==, 0x80000785);
+    g_assert_cmphex(qtest_readl(qts, GFX_IMAP + 4), ==, 0x80000785);
+    g_assert_cmphex(qtest_readl(qts, GFX_IMAP), ==, 0);
+
+    qtest_clock_step(qts, 20 * 1000 * 1000);
+    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0);
+
+    /* on, and pending after the next retrace: 76 of them a second */
+    qtest_writel(qts, ucsr, qtest_readl(qts, ucsr) | 8);
+    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 8);
+    qtest_clock_step(qts, 14 * 1000 * 1000);
+    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0xc);
+
+    /* the handler turns it off, and no more come */
+    qtest_writel(qts, ucsr, 5);
+    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0);
+    qtest_clock_step(qts, 14 * 1000 * 1000);
+    g_assert_cmphex(qtest_readl(qts, ucsr) & 0xf, ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_cg6(void)
+{
+    QTestState *qts = qtest_init("-M ultra2 -vga cg6");
+
+    cg6_fbc(qts, 0x004, 0x00220000);
+    cg6_fbc(qts, 0x100, 5);
+    cg6_fbc(qts, 0x108, 0xea80ff00);
+    cg6_fbc(qts, 0x10c, ~0);
+    cg6_fbc(qts, 0x110, ~0);
+
+    cg6_fbc(qts, 0x904, 10);
+    cg6_fbc(qts, 0x900, 10);
+    cg6_fbc(qts, 0x904, 20);
+    cg6_fbc(qts, 0x900, 20);
+    for (int y = 10; y < 20; y += 6) {
+        cg6_fbc(qts, 0x0e0, 0);
+        cg6_fbc(qts, 0x0e4, y);
+        cg6_fbc(qts, 0x0f0, 1151);
+        cg6_fbc(qts, 0x0f4, y + 1);
+        g_assert_cmphex(qtest_readb(qts, CG6_RAM(12, y)), ==, 0);
+        qtest_readl(qts, CG6_FBC(0x014));
+        g_assert_cmphex(qtest_readb(qts, CG6_RAM(12, y)), ==, 5);
+        g_assert_cmphex(qtest_readb(qts, CG6_RAM(12, y + 2)), ==, 0);
+    }
+
+    /* loaded, but never drawn */
+    cg6_fbc(qts, 0x0e4, 0);
+    cg6_fbc(qts, 0x0f4, 899);
+    cg6_fbc(qts, 0x844, 30);
+    cg6_fbc(qts, 0x840, 10);
+    cg6_fbc(qts, 0x844, 30);
+    cg6_fbc(qts, 0x840, 20);
+    cg6_fbc(qts, 0x100, 6);
+    g_assert_cmphex(qtest_readb(qts, CG6_RAM(15, 30)), ==, 0);
+
+    /* a point and an X are a span */
+    cg6_fbc(qts, 0x108, 0xe980ff00);
+    cg6_fbc(qts, 0x804, 40);
+    cg6_fbc(qts, 0x800, 10);
+    cg6_fbc(qts, 0x900, 13);
+    qtest_readl(qts, CG6_FBC(0x014));
+    g_assert_cmphex(qtest_readb(qts, CG6_RAM(10, 40)), ==, 6);
+    g_assert_cmphex(qtest_readb(qts, CG6_RAM(13, 40)), ==, 6);
+    g_assert_cmphex(qtest_readb(qts, CG6_RAM(14, 40)), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CG6_RAM(10, 39)), ==, 0);
+    g_assert_cmphex(qtest_readb(qts, CG6_RAM(15, 30)), ==, 0);
+
+    qtest_quit(qts);
+}
+
+static void fd_cmd(QTestState *qts, const uint8_t *cmd, unsigned len)
+{
+    for (unsigned i = 0; i < len; i++) {
+        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xc0, ==, 0x80);
+        qtest_writeb(qts, FD(FD_DATA), cmd[i]);
+    }
+}
+
+static void fd_result(QTestState *qts, uint8_t *res, unsigned len)
+{
+    for (unsigned i = 0; i < len; i++) {
+        /* the result phase, not the data of a transfer (NDMA) */
+        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xd0);
+        res[i] = qtest_readb(qts, FD(FD_DATA));
+    }
+    g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0x80);
+}
+
+static void test_floppy(void)
+{
+    static const uint8_t specify[] = { 0x03, 0xc2, 0x33 };
+    static const uint8_t configure[] = { 0x13, 0x00, 0x58, 0x00 };
+    static const uint8_t dumpreg[] = { 0x0e };
+    static const uint8_t seek[] = { 0x0f, 0x01, 0x02 };
+    static const uint8_t sensei[] = { 0x08 };
+    static const uint8_t rd[] = { 0xe6, 0, 0, 0, 3, 2, 18, 0x1b, 0xff };
+    static const uint8_t wr[] = { 0xc5, 0, 0, 0, 5, 2, 18, 0x1b, 0xff };
+    g_autofree char *path = NULL;
+    g_autofree uint8_t *img = g_malloc(FD_SIZE);
+    uint8_t res[10], sector[1024];
+    QTestState *qts;
+    int fd = g_file_open_tmp("ultra2-fd-XXXXXX", &path, NULL);
+
+    /* bytes that would be an error if they were taken for a status */
+    memset(img, 0xc5, FD_SIZE);
+    g_assert_cmpint(fd, >=, 0);
+    g_assert_cmpint(write(fd, img, FD_SIZE), ==, FD_SIZE);
+
+    qts = qtest_initf("-M ultra2 -drive file=%s,if=floppy,format=raw", path);
+
+    /* the interrupt comes some time after a reset, for Solaris 2.6 */
+    qtest_writeb(qts, FD(FD_DOR), 0x04);
+    qtest_writeb(qts, FD(FD_MSR), 0x80);
+    g_assert_cmphex(qtest_readb(qts, FD(FD_SRA)) & 0x80, ==, 0);
+    qtest_clock_step(qts, 1000 * 1000);
+    g_assert_cmphex(qtest_readb(qts, FD(FD_SRA)) & 0x80, ==, 0x80);
+    qtest_writeb(qts, FD(FD_MSR), 0);
+
+    /* OpenBoot reads back what it wrote */
+    fd_cmd(qts, specify, sizeof(specify));
+    fd_cmd(qts, configure, sizeof(configure));
+    fd_cmd(qts, dumpreg, sizeof(dumpreg));
+    fd_result(qts, res, 10);
+    g_assert_cmphex(res[4], ==, 0xc2);
+    g_assert_cmphex(res[5], ==, 0x33);
+    g_assert_cmphex(res[8], ==, 0x58);
+
+    /* one sector, then TC. The DMA bit is on, but there is no DMA */
+    qtest_writeb(qts, FD(FD_DOR), 0x1c);
+    fd_cmd(qts, rd, sizeof(rd));
+    for (int i = 0; i < 512; i++) {
+        g_assert_cmphex(qtest_readb(qts, FD(FD_DATA)), ==, 0xc5);
+    }
+    qtest_writeb(qts, AUXIO, 2);
+    qtest_writeb(qts, AUXIO, 0);
+    fd_result(qts, res, 7);
+    g_assert_cmphex(res[0] & 0xc0, ==, 0);
+    g_assert_cmphex(res[5], ==, 4);
+
+    /* OpenBoot takes one sector, and waits for the overrun */
+    fd_cmd(qts, rd, sizeof(rd));
+    for (int i = 0; i < 512; i++) {
+        g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xf0);
+        qtest_readb(qts, FD(FD_DATA));
+    }
+    g_assert_cmphex(qtest_readb(qts, FD(FD_MSR)) & 0xf0, ==, 0xf0);
+    qtest_clock_step(qts, 50 * 1000 * 1000);
+    fd_result(qts, res, 7);
+    g_assert_cmphex(res[0] & 0xc0, ==, 0x40);
+    g_assert_cmphex(res[1], ==, 0x10);
+
+    /* OpenBoot's unit is 1, but the DOR has the drive: a seek to track 2 */
+    fd_cmd(qts, seek, sizeof(seek));
+    fd_cmd(qts, sensei, sizeof(sensei));
+    fd_result(qts, res, 2);
+    g_assert_cmphex(res[0], ==, 0x21);
+    g_assert_cmphex(res[1], ==, 2);
+
+    /* TC in a sector that is written: the rest of it is zeros */
+    fd_cmd(qts, wr, sizeof(wr));
+    for (int i = 0; i < 100; i++) {
+        qtest_writeb(qts, FD(FD_DATA), 0x11);
+    }
+    qtest_writeb(qts, AUXIO, 2);
+    qtest_writeb(qts, AUXIO, 0);
+    fd_result(qts, res, 7);
+    g_assert_cmphex(res[0] & 0xc0, ==, 0);
+    g_assert_cmphex(res[5], ==, 6);
+    qtest_quit(qts);
+
+    g_assert_cmpint(pread(fd, sector, 1024, 4 * 512), ==, 1024);
+    g_assert_cmphex(sector[99], ==, 0x11);
+    g_assert_cmphex(sector[100], ==, 0);
+    g_assert_cmphex(sector[511], ==, 0);
+    g_assert_cmphex(sector[512], ==, 0xc5);
+    close(fd);
+    unlink(path);
+}
+
+/* the arrow of Solaris: plane 1 is the mask, and color 0 is never set */
+static void test_creator_cursor(void)
+{
+    QTestState *qts = qtest_init("-M ultra2,creator=on");
+    g_autofree char *path = NULL;
+    g_autofree char *ppm = NULL;
+    const uint64_t dac = FFB + 0x400000;
+    gsize len;
+    int fd;
+
+    qtest_writel(qts, dac, 0x6000);             /* video on */
+    qtest_writel(qts, dac + 4, 1);
+    qtest_writel(qts, dac + 8, 0);              /* the shape */
+    qtest_writel(qts, dac + 0xc, 0x40000000);
+    qtest_writel(qts, dac + 8, 0x80);           /* the mask */
+    qtest_writel(qts, dac + 0xc, 0xc0000000);
+    qtest_writel(qts, dac + 8, 0x100);
+    qtest_writel(qts, dac + 0xc, 0);
+    qtest_writel(qts, dac + 8, 0x102);
+    qtest_writel(qts, dac + 0xc, 0x332211);
+    qtest_writel(qts, dac + 0xc, 0x665544);
+    qtest_writel(qts, dac + 0xc, 0);            /* at 0, 0 */
+
+    fd = g_file_open_tmp("ultra2-cursor-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    qtest_qmp_assert_success(qts, "{'execute': 'screendump',"
+                             " 'arguments': {'filename': %s}}", path);
+    g_assert_true(g_file_get_contents(path, &ppm, &len, NULL));
+    g_assert_cmpint(len, >, 1280 * 1024 * 3);
+    g_assert_cmpmem(ppm + len - 1280 * 1024 * 3, 6,
+                    "\x11\x22\x33\x44\x55\x66", 6);
+    unlink(path);
+    qtest_quit(qts);
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+
+    qtest_add_func("/ultra2/memory", test_memory);
+    qtest_add_func("/ultra2/reset-reason", test_reset_reason);
+    qtest_add_func("/ultra2/nvram", test_nvram);
+    qtest_add_func("/ultra2/feps-revision", test_feps_revision);
+    qtest_add_func("/ultra2/sysio/strbuf-flush", test_strbuf_flush);
+    qtest_add_func("/ultra2/sysio/timer", test_timer);
+    qtest_add_func("/ultra2/fas366/inquiry", test_fas366_inquiry);
+    qtest_add_func("/ultra2/fas366/fifo", test_fas366_fifo);
+    qtest_add_func("/ultra2/fas366/dma-error", test_fas366_dma_error);
+    qtest_add_func("/ultra2/zs-all-sent", test_zs_all_sent);
+    qtest_add_func("/ultra2/zs-master-ie", test_zs_master_ie);
+    qtest_add_func("/ultra2/two-cpus", test_two_cpus);
+    if (qtest_has_accel("tcg")) {
+        qtest_add_func("/ultra2/ivec-queue", test_ivec_queue);
+    }
+    qtest_add_func("/ultra2/creator", test_creator);
+    qtest_add_func("/ultra2/creator-retrace", test_creator_retrace);
+    qtest_add_func("/ultra2/creator-cursor", test_creator_cursor);
+    qtest_add_func("/ultra2/cg6", test_cg6);
+    qtest_add_func("/ultra2/floppy", test_floppy);
+
+    return g_test_run();
+}
