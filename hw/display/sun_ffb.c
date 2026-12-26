@@ -929,6 +929,7 @@ static void ffb_dac_write(void *opaque, hwaddr addr, uint64_t val,
         s->cur_addr = val & 0xffff;
         break;
     case 0xc:
+        trace_sun_ffb_cur_write(s->cur_addr, val);
         ffb_cur_reg_write(s, s->cur_addr, val);
         s->cur_addr = (s->cur_addr + 1) & 0xffff;
         break;
@@ -1175,9 +1176,8 @@ static void ffb_draw_cursor(FFBState *s, uint32_t *line, int32_t y)
         if (!c || cx + i < 0 || cx + i >= s->width) {
             continue;
         }
-        /* plane 0 alone is colour 1, both are colour 2 */
-        rgb = s->cur[DAC_CUR_COLOR0 - DAC_CUR_CTRL +
-                     (c == 1 ? 1 : c == 3 ? 2 : 0)];
+        /* plane 1 is the mask: alone it is color 1, with plane 0 color 2 */
+        rgb = s->cur[DAC_CUR_COLOR0 - DAC_CUR_CTRL + c - 1];
         line[cx + i] = rgb_to_pixel32(rgb & 0xff, (rgb >> 8) & 0xff,
                                       (rgb >> 16) & 0xff);
     }

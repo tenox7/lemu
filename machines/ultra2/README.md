@@ -204,6 +204,8 @@ On an Apple M-series Mac:
 - A restart from Solaris on the Creator used to stop in OpenBoot with a dark
   screen: it waits for "all sent" in the serial port's RR1, which a reset cleared.
 - Floppy: a 1.44 MB image read on Solaris 9 matches. Not written to.
+- The pointer on the Creator: black with a white outline. The outline was black
+  too, because the mask's plane alone took color 0, which Solaris never sets.
 - NVRAM file: a variable set in Solaris is there at the next start.
 - `migrate` to a file and back, with Solaris 9 on two CPUs and ttya.
 - Over 60 starts with `-smp 2`, up to eight at a time. Before the last fix 2 of

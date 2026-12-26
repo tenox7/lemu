@@ -624,6 +624,42 @@ static void test_cg6(void)
     qtest_quit(qts);
 }
 
+/* the arrow of Solaris: plane 1 is the mask, and color 0 is never set */
+static void test_creator_cursor(void)
+{
+    QTestState *qts = qtest_init("-M ultra2,creator=on");
+    g_autofree char *path = NULL;
+    g_autofree char *ppm = NULL;
+    const uint64_t dac = FFB + 0x400000;
+    gsize len;
+    int fd;
+
+    qtest_writel(qts, dac, 0x6000);             /* video on */
+    qtest_writel(qts, dac + 4, 1);
+    qtest_writel(qts, dac + 8, 0);              /* the shape */
+    qtest_writel(qts, dac + 0xc, 0x40000000);
+    qtest_writel(qts, dac + 8, 0x80);           /* the mask */
+    qtest_writel(qts, dac + 0xc, 0xc0000000);
+    qtest_writel(qts, dac + 8, 0x100);
+    qtest_writel(qts, dac + 0xc, 0);
+    qtest_writel(qts, dac + 8, 0x102);
+    qtest_writel(qts, dac + 0xc, 0x332211);
+    qtest_writel(qts, dac + 0xc, 0x665544);
+    qtest_writel(qts, dac + 0xc, 0);            /* at 0, 0 */
+
+    fd = g_file_open_tmp("ultra2-cursor-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    close(fd);
+    qtest_qmp_assert_success(qts, "{'execute': 'screendump',"
+                             " 'arguments': {'filename': %s}}", path);
+    g_assert_true(g_file_get_contents(path, &ppm, &len, NULL));
+    g_assert_cmpint(len, >, 1280 * 1024 * 3);
+    g_assert_cmpmem(ppm + len - 1280 * 1024 * 3, 6,
+                    "\x11\x22\x33\x44\x55\x66", 6);
+    unlink(path);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -645,6 +681,7 @@ int main(int argc, char **argv)
     }
     qtest_add_func("/ultra2/creator", test_creator);
     qtest_add_func("/ultra2/creator-retrace", test_creator_retrace);
+    qtest_add_func("/ultra2/creator-cursor", test_creator_cursor);
     qtest_add_func("/ultra2/cg6", test_cg6);
 
     return g_test_run();
