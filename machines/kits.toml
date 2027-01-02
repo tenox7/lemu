@@ -229,6 +229,12 @@ machine = "BeBox (2 PowerPC 603e)"
 run = "bebox/r5"
 
 [[kit]]
+system = "Co-Idris"
+version = "2.37 (MS-DOS)"
+machine = "PC (8086 code)"
+url = "https://osarchive.dmtr.ru/os/idris/virt/coidris237x86-lemu.tar.lz"
+
+[[kit]]
 system = "DEC OSF/1"
 version = "2.0"
 machine = "DEC Jensen (Alpha)"
@@ -464,6 +470,18 @@ version = "V7L7"
 machine = "PC (Pentium)"
 run = "pc/icldrsnx"
 url = "https://osarchive.dmtr.ru/os/unixware/virt/icldrsnx77x86-lemu.tar.lz"
+
+[[kit]]
+system = "Idris"
+version = "2.1"
+machine = "Omnibyte OB68K1A (68000)"
+url = "https://osarchive.dmtr.ru/os/idris/virt/idris21-ob68k1a-lemu.tar.lz"
+
+[[kit]]
+system = "Idris"
+version = "3.11"
+machine = "PD68 Monoboard (68000)"
+url = "https://osarchive.dmtr.ru/os/idris/virt/idris311-pd68-lemu.tar.lz"
 
 [[kit]]
 system = "INTERACTIVE 386/ix"

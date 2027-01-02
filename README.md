@@ -57,6 +57,7 @@ open a pull request.
 | AIX | IBM pSeries (POWER7 to POWER9) | [5.3](https://osarchive.dmtr.ru/os/aix/Virtual/aix53pseries-lemu.tar.lz), [6.1](https://osarchive.dmtr.ru/os/aix/Virtual/aix61pseries-lemu.tar.lz), [7.1](https://osarchive.dmtr.ru/os/aix/Virtual/aix71pseries-lemu.tar.lz), [7.2](https://osarchive.dmtr.ru/os/aix/Virtual/aix72pseries-lemu.tar.lz), [7.3](https://osarchive.dmtr.ru/os/aix/Virtual/aix73pseries-lemu.tar.lz) |
 | Atari System V | Atari TT030 (68030) | [1.1-06](https://osarchive.dmtr.ru/os/asv/virt/ataritt-asv1106-ultimate-lemu.tar.lz), [1.1-06, Crazy Dots II](https://osarchive.dmtr.ru/os/asv/virt/ataritt-asv1106-crazydots-lemu.tar.lz) |
 | Atari TOS | Atari TT030 (68030) | [3.06](https://osarchive.dmtr.ru/os/tos/virt/ataritt-tos306-ultimate-lemu.tar.lz) |
+| Co-Idris | PC (8086 code) | [2.37 (MS-DOS)](https://osarchive.dmtr.ru/os/idris/virt/coidris237x86-lemu.tar.lz) |
 | DEC OSF/1 | DEC Jensen (Alpha) | [2.0](https://osarchive.dmtr.ru/os/decunix/Virtual/osf20axp-lemu.tar.lz), [3.0](https://osarchive.dmtr.ru/os/decunix/Virtual/osf30axp-lemu.tar.lz), [3.2B](https://osarchive.dmtr.ru/os/decunix/Virtual/osf32baxp-lemu.tar.lz) |
 | Dell UNIX | PC (Pentium) | [2.2](https://osarchive.dmtr.ru/os/dellunix/virt/dellunix22-lemu.tar.lz), [2.2.1](https://osarchive.dmtr.ru/os/dellunix/virt/dellunix221-vanilla-lemu.tar.lz), [2.2.1 with apps](https://osarchive.dmtr.ru/os/dellunix/virt/dellunix221-apps-lemu.tar.lz) |
 | Dell UNIX | PC (Atom N270) | [2.2.1 Ultimate](https://osarchive.dmtr.ru/os/dellunix/virt/dellunix221-ultimate-lemu.tar.lz) |
@@ -74,6 +75,8 @@ open a pull request.
 | HP-UX | HP i2000 (Itanium) | [11i v1.5 (11.20)](https://osarchive.dmtr.ru/os/hpux/Qemu/hpux1120i2000-lemu.tar.lz) |
 | HP-UX | HP Integrity rx2660 (Itanium 2) | [11i v3](https://osarchive.dmtr.ru/os/hpux/Qemu/hpux11v3rx2660-lemu.tar.lz) |
 | ICL DRS/NX | PC (Pentium) | [V7L7](https://osarchive.dmtr.ru/os/unixware/virt/icldrsnx77x86-lemu.tar.lz) |
+| Idris | Omnibyte OB68K1A (68000) | [2.1](https://osarchive.dmtr.ru/os/idris/virt/idris21-ob68k1a-lemu.tar.lz) |
+| Idris | PD68 Monoboard (68000) | [3.11](https://osarchive.dmtr.ru/os/idris/virt/idris311-pd68-lemu.tar.lz) |
 | INTERACTIVE 386/ix | PC AT (486) | [2.0](https://osarchive.dmtr.ru/os/interactiveunix/2.x/386ix20x86-lemu.tar.lz) |
 | INTERACTIVE UNIX | PC AT (486) | [2.2](https://osarchive.dmtr.ru/os/interactiveunix/2.x/isc22x86-lemu.tar.lz), [3.0](https://osarchive.dmtr.ru/os/interactiveunix/3.x/isc30x86-lemu.tar.lz), [4.0](https://osarchive.dmtr.ru/os/interactiveunix/4.x/isc40x86-lemu.tar.lz), [4.1](https://osarchive.dmtr.ru/os/interactiveunix/4.x/isc41x86-lemu.tar.lz) |
 | IRIX | SGI Indy (MIPS) | [5.3](https://osarchive.dmtr.ru/os/irix/Virtual/indy-irix53-lemu.tar.lz), [6.5.22](https://osarchive.dmtr.ru/os/irix/Virtual/indy-irix65-lemu.tar.lz) |
