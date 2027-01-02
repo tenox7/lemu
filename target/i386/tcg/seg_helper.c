@@ -157,6 +157,40 @@ int cpu_mmu_index_kernel(CPUX86State *env)
     return x86_mmu_index_kernel_pl(env, env->hflags & HF_CPL_MASK);
 }
 
+/*
+ * -cpu ...,ldt286=on reads LDT descriptors as an 80286 does. Bytes 6-7 of
+ * a 286 descriptor are reserved, and the 286 ignores them. IBM PC XENIX
+ * 1.0 keeps its own data there in the LDTs of its processes. A 386 or
+ * later reads these bytes as base 31:24, limit 19:16, G, D/B, L and AVL,
+ * and init crashes. With ldt286 they read as 0. GDT and IDT descriptors
+ * stay as they are, so that the 32-bit BIOS still runs.
+ */
+static inline bool ldt286(CPUX86State *env, int selector)
+{
+    return (selector & 4) && env_archcpu(env)->ldt286;
+}
+
+static inline uint32_t ldt_e2(CPUX86State *env, int selector, uint32_t e2)
+{
+    return ldt286(env, selector) ? (e2 & 0xffff) : e2;
+}
+
+/*
+ * Write back the access byte of a descriptor (the accessed bit). With
+ * ldt286, write only that byte, so that bytes 6-7 keep the guest's data.
+ */
+static inline void store_desc_e2(CPUX86State *env, int selector,
+                                 target_ulong ptr, uint32_t e2,
+                                 uintptr_t retaddr)
+{
+    if (ldt286(env, selector)) {
+        cpu_stb_mmuidx_ra(env, ptr + 5, (e2 >> 8) & 0xff,
+                          cpu_mmu_index_kernel(env), retaddr);
+    } else {
+        cpu_stl_kernel_ra(env, ptr + 4, e2, retaddr);
+    }
+}
+
 /* return non zero if error */
 static inline int load_segment_ra(CPUX86State *env, uint32_t *e1_ptr,
                                uint32_t *e2_ptr, int selector,
@@ -178,7 +212,7 @@ static inline int load_segment_ra(CPUX86State *env, uint32_t *e1_ptr,
     }
     ptr = dt->base + index;
     *e1_ptr = cpu_ldl_kernel_ra(env, ptr, retaddr);
-    *e2_ptr = cpu_ldl_kernel_ra(env, ptr + 4, retaddr);
+    *e2_ptr = ldt_e2(env, selector, cpu_ldl_kernel_ra(env, ptr + 4, retaddr));
     return 0;
 }
 
@@ -1453,7 +1487,7 @@ void HELPER(load_seg)(CPUX86State *env, int seg_reg, int selector)
         }
         ptr = dt->base + index;
         e1 = cpu_ldl_kernel_ra(env, ptr, GETPC());
-        e2 = cpu_ldl_kernel_ra(env, ptr + 4, GETPC());
+        e2 = ldt_e2(env, selector, cpu_ldl_kernel_ra(env, ptr + 4, GETPC()));
 
         if (!(e2 & DESC_S_MASK)) {
             raise_exception_err_ra(env, EXCP0D_GPF, selector & 0xfffc, GETPC());
@@ -1492,7 +1526,7 @@ void HELPER(load_seg)(CPUX86State *env, int seg_reg, int selector)
         /* set the access bit if not already set */
         if (!(e2 & DESC_A_MASK)) {
             e2 |= DESC_A_MASK;
-            cpu_stl_kernel_ra(env, ptr + 4, e2, GETPC());
+            store_desc_e2(env, selector, ptr, e2, GETPC());
         }
 
         cpu_x86_load_seg_cache(env, seg_reg, selector,

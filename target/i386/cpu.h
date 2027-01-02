@@ -2408,6 +2408,11 @@ struct ArchCPU {
     bool force_features;
     bool expose_kvm;
     bool expose_tcg;
+    /*
+     * 80286 LDTs: the CPU ignores bytes 6-7 of LDT descriptors, as a real
+     * 286 does (see ldt_e2() in seg_helper.c).
+     */
+    bool ldt286;
     bool migratable;
     bool migrate_smi_count;
     uint32_t apic_id;
