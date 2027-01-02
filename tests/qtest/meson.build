@@ -287,6 +287,8 @@ qtests_ppc = \
   (config_all_accel.has_key('CONFIG_TCG') ? ['prom-env-test'] : []) +                              \
   (config_all_accel.has_key('CONFIG_TCG') ? ['boot-serial-test'] : []) +                           \
   (config_all_devices.has_key('CONFIG_PREP') ? ['prep-rtc-test'] : []) +                     \
+  (config_all_accel.has_key('CONFIG_TCG') and                                                \
+   config_all_devices.has_key('CONFIG_PREP') ? ['ppc-dcache-io-test'] : []) +                \
   (config_all_devices.has_key('CONFIG_MAC_OLDWORLD') ? ['cuda-test'] : []) +                 \
   (config_all_devices.has_key('CONFIG_MAC_NEWWORLD') ? ['openpic-timer-test'] : []) +        \
   (config_all_devices.has_key('CONFIG_CS4231A') ? ['cs4231a-test'] : []) +                  \

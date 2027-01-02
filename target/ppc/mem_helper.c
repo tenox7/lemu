@@ -357,20 +357,28 @@ void HELPER(dcbzl)(CPUPPCState *env, target_ulong addr)
 }
 #endif
 
+/*
+ * dcbf, dcbst and dcbi: to the MMU they are loads (dcbi: a store), but no
+ * data moves. An access of a byte would do for RAM, but not for a device's
+ * registers, which a guest can name too: QNX Neutrino does a dcbi on each
+ * line of a page that it maps uncached.
+ */
+void HELPER(dcache_probe)(CPUPPCState *env, target_ulong addr, uint32_t store)
+{
+    probe_access(env, addr, 1, store ? MMU_DATA_STORE : MMU_DATA_LOAD,
+                 ppc_env_mmu_index(env, false), GETPC());
+}
+
 void HELPER(ICBI)(CPUPPCState *env, target_ulong addr)
 {
-    unsigned mmu_idx = cpu_mmu_index(env_cpu(env), false);
-    MemOpIdx oi = make_memop_idx(MO_UL | MO_UNALN, mmu_idx);
-
     addr &= ~(env->dcache_line_size - 1);
     /*
      * Invalidate one cache line :
      * PowerPC specification says this is to be treated like a load
-     * (not a fetch) by the MMU. To be sure it will be so,
-     * do the load "by hand". As the returned data is not consumed,
-     * endianness is irrelevant.
+     * (not a fetch) by the MMU. Like dcbf, it moves no data.
      */
-    cpu_ldl_mmu(env, addr, oi, GETPC());
+    probe_access(env, addr, 4, MMU_DATA_LOAD, ppc_env_mmu_index(env, false),
+                 GETPC());
 }
 
 void HELPER(ICBIEP)(CPUPPCState *env, target_ulong addr)

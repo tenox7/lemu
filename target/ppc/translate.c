@@ -4373,7 +4373,7 @@ static bool trans_DCBF(DisasContext *ctx, arg_X_l *a)
         gen_helper_dcache_discard_601(tcg_env, EA, tcg_constant_i32(1));
     }
 #endif
-    gen_qemu_ld8u(ctx, EA, EA);
+    gen_helper_dcache_probe(tcg_env, EA, tcg_constant_i32(0));
 
     return true;
 }
@@ -4386,7 +4386,7 @@ static bool trans_DCBST(DisasContext *ctx, arg_X_ea *a)
 
     gen_set_access_type(ctx, ACCESS_CACHE);
     EA = do_ea_calc(ctx, a->ra, cpu_gpr[a->rb]);
-    gen_qemu_ld8u(ctx, EA, EA);
+    gen_helper_dcache_probe(tcg_env, EA, tcg_constant_i32(0));
 
     return true;
 }
@@ -4429,16 +4429,13 @@ static bool trans_DCBI(DisasContext *ctx, arg_X_ea *a)
     gen_priv_opc(ctx);
     return true;
 #else
-    TCGv EA, val;
+    TCGv EA;
 
     REQUIRE_SV(ctx);
 
     gen_set_access_type(ctx, ACCESS_CACHE);
     EA = do_ea_calc(ctx, a->ra, cpu_gpr[a->rb]);
-    val = tcg_temp_new();
-
-    gen_qemu_ld8u(ctx, val, EA);
-    gen_qemu_st8(ctx, val, EA);
+    gen_helper_dcache_probe(tcg_env, EA, tcg_constant_i32(1));
     if (ctx->insns_flags & PPC_POWER_BR) {
         gen_helper_dcache_discard_601(tcg_env, EA, tcg_constant_i32(0));
     }
