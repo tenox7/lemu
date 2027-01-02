@@ -222,14 +222,23 @@ P31 = ('packman installs more packages from the install CD of this version.')
 EDE = ('X11: startx starts the EDE desktop (1152x768). In the file .xinitrc '
        'write xterm & and exec twm for a plain twm. Ctrl-Alt-Backspace ends '
        'X.')
-TWM = ('X11: startx gives twm with xterm ({res}). The left button on the '
-       'background has the menu. A new window waits for a click. '
-       'Ctrl-Alt-Backspace ends X.')
+EDE2 = ('X11: startx starts the EDE desktop ({res}), with icons for a '
+        'terminal, an editor, xv, a calculator and the manual. The root '
+        'button has the menu; Logout in it ends X, as does '
+        'Ctrl-Alt-Backspace. For a plain twm write xterm & and exec twm in '
+        'the file .xinitrc.')
+WMAKER = ('X11: startx starts the Window Maker desktop (1024x768). The right '
+          'button on the background has the menu: terminal, Links for the '
+          'web, NEdit, Midnight Commander, LinCity, NetHack, XaoS and more. '
+          'Exit in it ends X. A double click starts a program of the dock.')
 STORE = ('pkgin gets packages from the store at www.minix3.org, which still '
          'works: pkgin update, pkgin avail, pkgin install NAME.')
 CC31 = ('C: cc -o hello hello.c, then ./hello. Editors: vi, elle (Emacs), '
         'mined. Manual: man NAME. The source of MINIX is in /usr/src.')
 VT = 'Alt-F2, Alt-F3 and Alt-F4 are more consoles.'
+
+FIX32 = ('{w} have repairs in this kit, because {h} could hang. The changed '
+         'source is in /usr/src/servers.')
 
 
 def three(key, ver, head, use, net=NET3, notes=(), vga='cirrus',
@@ -262,7 +271,8 @@ three('311', '3.1.1', 'MINIX 3.1.1 (2006)', [CC31], vga='std', nic=NE,
 three('312', '3.1.2', 'MINIX 3.1.2a (2006)',
       [CC31, 'All the packages of the CD are installed: gcc is in '
        '/usr/gnu/bin. Also emacs, vim, perl, python, lynx and bash.',
-       TWM.format(res='1280x1024')], disk='1 GB')
+       EDE2.format(res='1280x1024'), 'VICE is here too: x64 is a '
+       'Commodore 64.'], disk='1 GB')
 three('313', '3.1.3', 'MINIX 3.1.3a (2007)',
       [CC31, 'Most packages of the CD are installed: emacs, vim, perl, '
        'python, lynx, links and bash.', EDE], disk='1 GB')
@@ -277,13 +287,14 @@ three('317', '3.1.7', 'MINIX 3.1.7 (2010)',
        'python, lynx, links and bash.', EDE, P31])
 three('318', '3.1.8', 'MINIX 3.1.8 (2010)',
       [CC31, 'Also here: bash, vim, nano, figlet and GNU make.',
-       TWM.format(res='1280x1024'), STORE])
+       EDE2.format(res='1280x1024'), STORE])
 three('320', '3.2.0', 'MINIX 3.2.0 (2012), the first one with clang and much '
       'of the NetBSD programs',
       ['C: clang -o hello hello.c, then ./hello. Editors: vi, vim, nano, '
        'mined. Manual: man NAME. The source of MINIX is in /usr/src.',
        'Also here: bash, perl, nethack, cowsay, figlet and GNU make.',
-       TWM.format(res='1152x768'), STORE],
+       EDE2.format(res='1152x768'), FIX32.format(
+           w='VFS and the network server', h='X'), STORE],
       extra=['-no-reboot'],
       notes=['-no-reboot: shutdown of MINIX 3.2.0 starts the PC again. With '
              'it, QEMU ends then.'])
@@ -291,21 +302,24 @@ three('321', '3.2.1', 'MINIX 3.2.1 (2013)',
       ['C: cc -o hello hello.c, then ./hello (cc is clang). Editors: vi, '
        'vim, mined. Manual: man NAME. The source of MINIX is in /usr/src.',
        'Also here: bash, links, nethack, cowsay, figlet and GNU make.',
-       TWM.format(res='1152x768'), STORE])
+       EDE2.format(res='1152x768'), FIX32.format(
+           w='VFS, VM and the network server',
+           h='X, and sometimes the start,'), STORE])
 three('330', '3.3.0', 'MINIX 3.3.0 (2014)',
       ['C: clang -o hello hello.c, then ./hello. Editors: vi, vim, nano, '
        'mined. Manual: man NAME.',
        'Also here: bash, mc, lynx, links, perl, cowsay, figlet and GNU make. '
-       'There is no X11 for 3.3.0.', STORE], vga='std', disk='4 GB',
+       'The source of MINIX is not on the disk.', WMAKER,
+       'MINIX 3.3.0 came without X11. This is the X11 of 3.4.0, changed to '
+       'run here, with repairs in VFS and in the mouse driver: see '
+       '/usr/X11R7/src-3.3.0/README.', STORE], vga='std', disk='4 GB',
       stop='shutdown -p now', net=NET3)
 three('340', '3.4.0', 'MINIX 3.4.0 rc6 (2017), the last MINIX',
       ['C: clang -o hello hello.c, then ./hello. Editors: vi, vim, nano. '
        'Manual: man NAME.',
        'Also here: bash, mc, lynx, links, wget, perl, cowsay, figlet and GNU '
        'make.',
-       'X11: startx gives twm with xterm (1024x768). exit in the window '
-       'named login ends X. Window Maker (wmaker) and nethack for X11 are '
-       'installed too.', STORE], vga='std', nic='e1000', disk='4 GB',
+       WMAKER, STORE], vga='std', nic='e1000', disk='4 GB',
       stop='shutdown -p now', net=DYN + ' MINIX has an ssh server.', ssh=True,
       notes=['There are no ssh host keys in the kit: MINIX makes them at its '
              'first start.'])

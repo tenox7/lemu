@@ -21,7 +21,7 @@ MacMinix 1.5 is in [../q800](../q800).
 | 2.0.0 SMP | 2 Pentiums (`-smp 2,sockets=2`), 32 MB, NE2000 (ISA) | |
 | 3.1.0, 3.1.1 | Pentium III, NE2000 (ISA), `-icount shift=3` | They time the IDE disk with short loops. A fast host is too fast for them. |
 | 3.1.2 to 3.2.1 | Pentium III, NE2000 (PCI), Cirrus GD5446 | X.org hangs in the video BIOS of the standard VGA. |
-| 3.3.0 | Pentium III, NE2000 (PCI) | |
+| 3.3.0 | Pentium III, NE2000 (PCI) | Its X.org, from 3.4.0, works with the standard VGA. |
 | 3.4.0 | Pentium III, E1000 | Its X.org works with the standard VGA. |
 | Minix-386vm 1.6.25 | 486, 32 MB, WD8003E, ET4000, serial mouse | XFree86 2.0 has a driver for the ET4000. |
 | Minix-vmd 1.7.0 | 486, 32 MB, NE2000 (ISA), Cirrus GD5446 | XFree86 3.1.1 uses the Cirrus as a `clgd5434` with 2 MB. |
@@ -34,6 +34,35 @@ MacMinix 1.5 is in [../q800](../q800).
 - `/etc/rc.daemons.dist` copied to `/etc/rc.daemons` starts telnet, ftp and
   rsh (3.1.2 and up). 3.2.0 and up let root in only when /etc/ttys has
   `secure` for ttyp*.
+
+## The desktops of MINIX 3
+
+The CDs of 3.1.3 to 3.1.7 have EDE as a package. The packages of 3.1.8 and up
+come from pkgsrc, which had no EDE, and 3.3.0 came without X11. The disks:
+
+- 3.1.2, 3.1.8, 3.2.0 and 3.2.1 have EDE 1.2 and efltk in /usr/local: one a.out
+  build for the first three, one ELF build for 3.2.1. 3.1.2 has no `getdents`,
+  so its menu is one file.
+- 3.3.0 and 3.4.0 have Window Maker from the packages of 3.4.0.
+- 3.3.0 has the X11 of 3.4.0. Its programs load `libx.so.12`, which loads the C
+  library of 3.3.0 and adds what it does not have. `libpci.so.2` maps the
+  display adapter with the calls of 3.3.0. The source is in
+  /usr/X11R7/src-3.3.0.
+
+X hung on the stock systems. These are bugs of MINIX, and the disks have the
+repairs:
+
+- 3.2.0, 3.2.1: VFS lost a `select()` after a signal, after a timeout before
+  the first answer of the driver, or when two threads used one entry. inet
+  panicked with "request not found" when a request was cancelled.
+- 3.2.1: VFS stopped answering for /proc after a full request queue, and VM
+  did not unshare memory that it gave to another process, so the boot hung
+  sometimes with "asyn failed for message entry".
+- 3.3.0: VFS did not take back its select entries when `select()` failed, so
+  the next calls waited for ever. `pckbd` did not turn the PS/2 mouse on. A
+  non-blocking `read()` can return `EINTR`, which X takes for a closed
+  connection: `libx.so.12` repeats it. The boot menu still has the stock
+  system.
 
 ## The disk of MINIX 1.5
 
