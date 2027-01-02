@@ -2886,7 +2886,7 @@ static bool trans_SHUTDOWN(DisasContext *dc, arg_SHUTDOWN *a)
     }
     finishing_insn(dc);
     save_state(dc);
-    gen_helper_shutdown(tcg_env);
+    gen_helper_vis_shutdown(tcg_env);
     dc->base.is_jmp = DISAS_NORETURN;
     return true;
 #else

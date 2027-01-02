@@ -207,7 +207,7 @@ target_ulong HELPER(tsubcctv)(CPUSPARCState *env, target_ulong src1,
  * The CPU stops until the next reset. Its PC stays here, so that an
  * interrupt that wakes the thread changes nothing.
  */
-void HELPER(shutdown)(CPUSPARCState *env)
+void HELPER(vis_shutdown)(CPUSPARCState *env)
 {
     CPUState *cs = env_cpu(env);
 
