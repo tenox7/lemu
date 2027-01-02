@@ -42,7 +42,7 @@ come from pkgsrc, which had no EDE, and 3.3.0 came without X11. The disks:
 
 - 3.1.2, 3.1.8, 3.2.0 and 3.2.1 have EDE 1.2 and efltk in /usr/local: one a.out
   build for the first three, one ELF build for 3.2.1. 3.1.2 has no `getdents`,
-  so its menu is one file.
+  so its menu is one file and its desktop has no icons.
 - 3.3.0 and 3.4.0 have Window Maker from the packages of 3.4.0.
 - 3.3.0 has the X11 of 3.4.0. Its programs load `libx.so.12`, which loads the C
   library of 3.3.0 and adds what it does not have. `libpci.so.2` maps the

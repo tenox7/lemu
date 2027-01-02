@@ -222,11 +222,12 @@ P31 = ('packman installs more packages from the install CD of this version.')
 EDE = ('X11: startx starts the EDE desktop (1152x768). In the file .xinitrc '
        'write xterm & and exec twm for a plain twm. Ctrl-Alt-Backspace ends '
        'X.')
-EDE2 = ('X11: startx starts the EDE desktop ({res}), with icons for a '
-        'terminal, an editor, xv, a calculator and the manual. The root '
+EDE2 = ('X11: startx starts the EDE desktop ({res}){icons}. The root '
         'button has the menu; Logout in it ends X, as does '
         'Ctrl-Alt-Backspace. For a plain twm write xterm & and exec twm in '
         'the file .xinitrc.')
+ICONS = (', with icons for a terminal, an editor, xv, a calculator and the '
+         'manual')
 WMAKER = ('X11: startx starts the Window Maker desktop (1024x768). The right '
           'button on the background has the menu: terminal, Links for the '
           'web, NEdit, Midnight Commander, LinCity, NetHack, XaoS and more. '
@@ -271,7 +272,7 @@ three('311', '3.1.1', 'MINIX 3.1.1 (2006)', [CC31], vga='std', nic=NE,
 three('312', '3.1.2', 'MINIX 3.1.2a (2006)',
       [CC31, 'All the packages of the CD are installed: gcc is in '
        '/usr/gnu/bin. Also emacs, vim, perl, python, lynx and bash.',
-       EDE2.format(res='1280x1024'), 'VICE is here too: x64 is a '
+       EDE2.format(res='1280x1024', icons=''), 'VICE is here too: x64 is a '
        'Commodore 64.'], disk='1 GB')
 three('313', '3.1.3', 'MINIX 3.1.3a (2007)',
       [CC31, 'Most packages of the CD are installed: emacs, vim, perl, '
@@ -287,13 +288,13 @@ three('317', '3.1.7', 'MINIX 3.1.7 (2010)',
        'python, lynx, links and bash.', EDE, P31])
 three('318', '3.1.8', 'MINIX 3.1.8 (2010)',
       [CC31, 'Also here: bash, vim, nano, figlet and GNU make.',
-       EDE2.format(res='1280x1024'), STORE])
+       EDE2.format(res='1280x1024', icons=ICONS), STORE])
 three('320', '3.2.0', 'MINIX 3.2.0 (2012), the first one with clang and much '
       'of the NetBSD programs',
       ['C: clang -o hello hello.c, then ./hello. Editors: vi, vim, nano, '
        'mined. Manual: man NAME. The source of MINIX is in /usr/src.',
        'Also here: bash, perl, nethack, cowsay, figlet and GNU make.',
-       EDE2.format(res='1152x768'), FIX32.format(
+       EDE2.format(res='1152x768', icons=ICONS), FIX32.format(
            w='VFS and the network server', h='X'), STORE],
       extra=['-no-reboot'],
       notes=['-no-reboot: shutdown of MINIX 3.2.0 starts the PC again. With '
@@ -302,7 +303,7 @@ three('321', '3.2.1', 'MINIX 3.2.1 (2013)',
       ['C: cc -o hello hello.c, then ./hello (cc is clang). Editors: vi, '
        'vim, mined. Manual: man NAME. The source of MINIX is in /usr/src.',
        'Also here: bash, links, nethack, cowsay, figlet and GNU make.',
-       EDE2.format(res='1152x768'), FIX32.format(
+       EDE2.format(res='1152x768', icons=ICONS), FIX32.format(
            w='VFS, VM and the network server',
            h='X, and sometimes the start,'), STORE])
 three('330', '3.3.0', 'MINIX 3.3.0 (2014)',
