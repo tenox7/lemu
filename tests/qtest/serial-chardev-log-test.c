@@ -20,8 +20,11 @@
 #define LSR_THRE    0x20
 #define LSR_TEMT    0x40
 
-/* Enough 1-byte writes to fill a unix socket's send buffer several times */
-#define NBYTES      4096
+/*
+ * Enough 1-byte writes to fill a unix socket's send buffer: Linux counts
+ * hundreds of bytes for each, macOS counts the bytes and takes 8 KiB
+ */
+#define NBYTES      16384
 
 static uint8_t pattern(int i)
 {
