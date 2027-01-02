@@ -3,13 +3,13 @@
 # Pack a PC kit: the disks and firmware from VMDIR, run.sh, run.cmd and
 # README.txt from ../GUEST (ptx413: ../../sequent/ptx413), the binaries from
 # BINDIR
-# usage: pack.sh nt31|nt351|nt40|aix13|aix13tcf|dellunix|dellunix221|dellunix221apps|dellunix221ultimate|dgux|mpras|sinixz|unixware10|xenix234|ix20|isc22|isc30|isc40|isc41|icldrsnx|qnx215|qnx221|qnx425|qnx60|qnx61|qnx621|qnx632|qnx640|qnx641|qnx650|vms923|sol24|sol251|sol26|sol7|sol8|sol9|sol10|sol11|ptx413|serenity|os42|ns33|rdr1|rdr2|xv6 VMDIR BINDIR OUT.tar.lz
+# usage: pack.sh nt31|nt351|nt40|aix13|aix13tcf|dellunix|dellunix221|dellunix221apps|dellunix221ultimate|dgux|mpras|sinixz|unixware10|xenix234|coidris|ix20|isc22|isc30|isc40|isc41|icldrsnx|qnx215|qnx221|qnx425|qnx60|qnx61|qnx621|qnx632|qnx640|qnx641|qnx650|vms923|sol24|sol251|sol26|sol7|sol8|sol9|sol10|sol11|ptx413|serenity|os42|ns33|rdr1|rdr2|xv6 VMDIR BINDIR OUT.tar.lz
 #   VMDIR   holds disk/DISK.qcow2 for each disk of the guest (GUEST.qcow2;
 #           aix13tcf: site1.qcow2 and site2.qcow2) and fw/928-n9.bin, for
 #           nt351 also fw/bios-nt351.bin (dellunix: fw/s3t64vp.bin only, the
 #           S3 Trio64V+ video BIOS; nt31: fw/bios-nt31.bin too; nt40: no fw/;
 #           dgux: fw/NCR307-810.BIN only, and the DG/UX install CD's .iso;
-#           sinixz, ns33: fw/aha1540b320_330.bin only; os42, rdr1, rdr2, unixware10, xenix234, ix20,
+#           sinixz, ns33: fw/aha1540b320_330.bin only; os42, rdr1, rdr2, unixware10, xenix234, coidris, ix20,
 #           isc22, isc30, isc40, isc41, icldrsnx, qnx215, qnx221, qnx425, qnx6*, ptx413, sol24, sol251, sol26 and sol7 to sol11, mpras: no fw/; vms923: no fw/,
 #           serenity: no fw/ (OVMF keeps no settings), xv6: no disk/ and no fw/,
 #           but xv6.img, fs.img and LICENSE-xv6,
@@ -30,6 +30,7 @@
 # sinixz makes sinixz542-lemu (SINIX-Z 5.42 B20),
 # unixware10 makes unixware10x86-lemu (UnixWare 1.0 Personal Edition),
 # xenix234 makes xenix234x86-lemu (SCO XENIX System V 386 2.3.4, isapc),
+# coidris makes coidris237x86-lemu (Whitesmiths Co-Idris 2.37 under MS-DOS),
 # ix20 makes 386ix20x86-lemu (INTERACTIVE 386/ix 2.0, isapc),
 # isc22 makes isc22x86-lemu (INTERACTIVE UNIX 2.2, isapc),
 # isc30 makes isc30x86-lemu (INTERACTIVE UNIX 3.0, isapc),
@@ -55,7 +56,7 @@
 # (Apple's Rhapsody Developer Release 1 and 2 for Intel).
 # xv6 makes xv6-x86_64-lemu (MIT's teaching Unix, the 64-bit PC port).
 set -e
-[ $# -eq 4 ] || { echo "usage: $0 nt31|nt351|nt40|aix13|aix13tcf|dellunix|dellunix221|dellunix221apps|dellunix221ultimate|dgux|mpras|sinixz|unixware10|xenix234|ix20|isc22|isc30|isc40|isc41|icldrsnx|qnx215|qnx221|qnx425|qnx60|qnx61|qnx621|qnx632|qnx640|qnx641|qnx650|vms923|sol24|sol251|sol26|sol7|sol8|sol9|sol10|sol11|ptx413|serenity|os42|ns33|rdr1|rdr2|xv6 VMDIR BINDIR OUT.tar.lz" >&2; exit 1; }
+[ $# -eq 4 ] || { echo "usage: $0 nt31|nt351|nt40|aix13|aix13tcf|dellunix|dellunix221|dellunix221apps|dellunix221ultimate|dgux|mpras|sinixz|unixware10|xenix234|coidris|ix20|isc22|isc30|isc40|isc41|icldrsnx|qnx215|qnx221|qnx425|qnx60|qnx61|qnx621|qnx632|qnx640|qnx641|qnx650|vms923|sol24|sol251|sol26|sol7|sol8|sol9|sol10|sol11|ptx413|serenity|os42|ns33|rdr1|rdr2|xv6 VMDIR BINDIR OUT.tar.lz" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 top=$(cd "$here/../../.." && pwd)
 g=$1 vm=$2 bin=$3 files= bz2= src=$here/../$1 more=
@@ -83,6 +84,7 @@ sinixz) k=sinixz542-lemu disks=sinixz fw=aha1540b320_330.bin roms="bios-256k.bin
 unixware10) k=unixware10x86-lemu disks=unixware10 fw= roms="bios-256k.bin vgabios-stdvga.bin" ;;
 # isapc loads bios.bin; its ISA VGAs load vgabios-cirrus.bin and vgabios.bin
 xenix234) k=xenix234x86-lemu disks=xenix234 fw= roms="bios.bin vgabios-cirrus.bin vgabios.bin" ;;
+coidris) k=coidris237x86-lemu disks=coidris fw= roms="bios-256k.bin vgabios-stdvga.bin" ;;
 ix20) k=386ix20x86-lemu disks=ix20 fw= roms="bios.bin vgabios.bin" ;;
 # et3000 loads vgabios.bin; laserview and wd8003 have no ROM
 isc22) k=isc22x86-lemu disks=isc22 fw= roms="bios.bin vgabios.bin" ;;

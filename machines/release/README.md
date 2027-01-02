@@ -26,7 +26,7 @@ compiles the same code 15 times, with slightly different features.
 | qemu-system-mips64 | indy-irix53, indy-irix65 | `../indy/release/mkrelease.sh` |
 | qemu-system-mips64 | newsos41r-nws3260, newsos421-nws5000x, newsos501-nws3260, newsos502-nws3260, newsos612-nws4000 | `../news/release/mkrelease.sh` |
 | qemu-system-hppa | hpux1020b160l, hpux905-715, hpux907-715, hpux1100b160l, hpux11v1b160l, hpux11v2c3700, hpux11v3a400, nextstep33hppa | `../hppa/release/mkrelease.sh` |
-| qemu-system-i386 | nt31x86, nt351x86, nt40x86, aix13ps2, aix13ps2-tcf, dellunix22, dgux420x86, mpras30205x86, sinixz542, unixware10x86, icldrsnx77x86, qnx215x86, qnx221x86, qnx425x86, qnx60x86, qnx61x86, qnx621x86, qnx632x86, qnx640x86, qnx641x86, qnx650x86, xenix234x86, 386ix20x86, sol24-x86, sol251-x86, sol26-x86, sol7-x86, sol8-x86, sol9-x86, dynixptx413x86, openstep42x86, nextstep33x86, rhapsodydr1x86, rhapsodydr2x86 | `../pc/release/pack.sh` |
+| qemu-system-i386 | nt31x86, nt351x86, nt40x86, aix13ps2, aix13ps2-tcf, dellunix22, dgux420x86, mpras30205x86, sinixz542, unixware10x86, icldrsnx77x86, qnx215x86, qnx221x86, qnx425x86, qnx60x86, qnx61x86, qnx621x86, qnx632x86, qnx640x86, qnx641x86, qnx650x86, xenix234x86, coidris237x86, 386ix20x86, sol24-x86, sol251-x86, sol26-x86, sol7-x86, sol8-x86, sol9-x86, dynixptx413x86, openstep42x86, nextstep33x86, rhapsodydr1x86, rhapsodydr2x86 | `../pc/release/pack.sh` |
 | qemu-system-i386 | minix11xt, minix12xt, minix13xt, minix170x86 to minix330x86 | `../minix/release/pack.sh` |
 | qemu-system-i386 | sunos402-sun386i | `../sun386i/release/mkrelease.sh` |
 | qemu-system-sparc | sunos412 to sunos414, sol21-ss20 to sol26-ss20, sol7-ss20, sol8-ss20, sol9-ss20, openstep42sparc, nextstep33sparc | `../sun4m/release/mkrelease.sh` |
@@ -40,6 +40,8 @@ compiles the same code 15 times, with slightly different features.
 | qemu-system-m68k | lisaos-1.0-lisa, lisaos-1.2-lisa, lisaos-2.0-lisa2, lisaos-3.1-lisa2, lisaos-3.0-lisa210, lisabasic-2.0-lisa2, lisaworkshop-2.0-lisa210, lisaworkshop-3.0-lisa210, uniplus-1.4-lisa210, xenix-3.0-lisa210, macworksxl-3.0-macxl | `../lisa/release/mkrelease.sh` |
 | qemu-system-m68k | ncrunix301-tower1632, ncrunixv3-tower32 | `../ncr-tower/release/mkrelease.sh` |
 | qemu-system-m68k | unistride21-stride440 | `../stride/release/mkrelease.sh` |
+| qemu-system-m68k | idris21-ob68k1a | `../ob68k1a/release/mkrelease.sh` |
+| qemu-system-m68k | idris311-pd68 | `../pd68/release/mkrelease.sh` |
 | qemu-system-m68k | luna68k-unios140 | `../luna68k/release/mkrelease.sh` |
 | qemu-system-m68k | newsos32-pws1560, newsos33-nws1580, newsos41c-nws1250 | `../news/release/mkrelease.sh` |
 | qemu-system-m88k | luna88k-openbsd80, luna88k-netbsd31 | `../luna88k/release/mkrelease.sh` |
@@ -188,6 +190,7 @@ these folders in place of their own build, for example:
     sh ../pc/release/pack.sh qnx221 VMDIR STAGE/i386 qnx221x86-lemu.tar.lz
     sh ../pc/release/pack.sh qnx60 VMDIR STAGE/i386 qnx60x86-lemu.tar.lz      # also qnx61, qnx621, qnx632, qnx640, qnx641, qnx650
     sh ../pc/release/pack.sh xenix234 VMDIR STAGE/i386 xenix234x86-lemu.tar.lz
+    sh ../pc/release/pack.sh coidris VMDIR STAGE/i386 coidris237x86-lemu.tar.lz
     sh ../pc/release/pack.sh vms923 VMDIR STAGE/x86_64 vms923x86-lemu.tar.lz
     sh ../pc/release/pack.sh sol24 VMDIR STAGE/i386 sol24-x86-lemu.tar.lz
     sh ../pc/release/pack.sh sol251 VMDIR STAGE/i386 sol251-x86-lemu.tar.lz
@@ -242,6 +245,8 @@ these folders in place of their own build, for example:
     sh ../ncr-tower/release/mkrelease.sh ncrunix301 VMDIR STAGE/m68k ncrunix301-tower1632-lemu.tar.lz
     sh ../ncr-tower/release/mkrelease.sh ncrunixv3 VMDIR STAGE/m68k ncrunixv3-tower32-lemu.tar.lz
     sh ../stride/release/mkrelease.sh VMDIR STAGE/m68k unistride21-stride440-lemu.tar.lz
+    sh ../ob68k1a/release/mkrelease.sh VMDIR STAGE/m68k idris21-ob68k1a-lemu.tar.lz
+    sh ../pd68/release/mkrelease.sh VMDIR STAGE/m68k idris311-pd68-lemu.tar.lz
     sh ../luna68k/release/mkrelease.sh VMDIR STAGE/m68k luna68k-unios140-lemu.tar.lz
     sh ../luna88k/release/mkrelease.sh openbsd80 VMDIR STAGE/m88k luna88k-openbsd80-lemu.tar.lz
     sh ../luna88k/release/mkrelease.sh netbsd31 VMDIR STAGE/m88k luna88k-netbsd31-lemu.tar.lz

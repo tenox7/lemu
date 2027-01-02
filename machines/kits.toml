@@ -232,6 +232,7 @@ run = "bebox/r5"
 system = "Co-Idris"
 version = "2.37 (MS-DOS)"
 machine = "PC (8086 code)"
+run = "pc/coidris"
 url = "https://osarchive.dmtr.ru/os/idris/virt/coidris237x86-lemu.tar.lz"
 
 [[kit]]
@@ -475,12 +476,14 @@ url = "https://osarchive.dmtr.ru/os/unixware/virt/icldrsnx77x86-lemu.tar.lz"
 system = "Idris"
 version = "2.1"
 machine = "Omnibyte OB68K1A (68000)"
+run = "ob68k1a/idris21"
 url = "https://osarchive.dmtr.ru/os/idris/virt/idris21-ob68k1a-lemu.tar.lz"
 
 [[kit]]
 system = "Idris"
 version = "3.11"
 machine = "PD68 Monoboard (68000)"
+run = "pd68/idris311"
 url = "https://osarchive.dmtr.ru/os/idris/virt/idris311-pd68-lemu.tar.lz"
 
 [[kit]]
