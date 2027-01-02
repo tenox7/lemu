@@ -46,6 +46,8 @@ int cpu_mmu_index_kernel(CPUX86State *env);
 #define cpu_ldq_kernel_ra(e, p, r) \
     cpu_ldq_le_mmuidx_ra(e, p, cpu_mmu_index_kernel(e), r)
 
+#define cpu_stb_kernel_ra(e, p, v, r) \
+    cpu_stb_mmuidx_ra(e, p, v, cpu_mmu_index_kernel(e), r)
 #define cpu_stw_kernel_ra(e, p, v, r) \
     cpu_stw_le_mmuidx_ra(e, p, v, cpu_mmu_index_kernel(e), r)
 #define cpu_stl_kernel_ra(e, p, v, r) \

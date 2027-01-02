@@ -184,8 +184,7 @@ static inline void store_desc_e2(CPUX86State *env, int selector,
                                  uintptr_t retaddr)
 {
     if (ldt286(env, selector)) {
-        cpu_stb_mmuidx_ra(env, ptr + 5, (e2 >> 8) & 0xff,
-                          cpu_mmu_index_kernel(env), retaddr);
+        cpu_stb_kernel_ra(env, ptr + 5, (e2 >> 8) & 0xff, retaddr);
     } else {
         cpu_stl_kernel_ra(env, ptr + 4, e2, retaddr);
     }

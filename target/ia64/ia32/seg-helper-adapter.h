@@ -154,6 +154,17 @@ static G_GNUC_UNUSED uint64_t ia32_supervisor_ldq(CPUX86State *xenv, vaddr addr,
     return cpu_ldq_le_mmuidx_ra(env, addr, IA32_MMU_IDX(xenv), retaddr);
 }
 
+static G_GNUC_UNUSED void ia32_supervisor_stb(CPUX86State *xenv, vaddr addr,
+                                              uint8_t value, uintptr_t retaddr)
+{
+    CPUIA64State *env = IA32_ARCH_ENV(xenv);
+
+    addr = (uint32_t)addr;
+    ia32_supervisor_access_prepare(xenv, addr, 1, MMU_DATA_STORE, retaddr);
+    cpu_stb_mmuidx_ra(env, addr, value, IA32_MMU_IDX(xenv), retaddr);
+    ia64_alat_notify_store(env);
+}
+
 static G_GNUC_UNUSED void ia32_supervisor_stw(CPUX86State *xenv, vaddr addr,
                                               uint16_t value, uintptr_t retaddr)
 {
@@ -190,6 +201,7 @@ static G_GNUC_UNUSED void ia32_supervisor_stq(CPUX86State *xenv, vaddr addr,
 #undef cpu_lduw_kernel_ra
 #undef cpu_ldl_kernel_ra
 #undef cpu_ldq_kernel_ra
+#undef cpu_stb_kernel_ra
 #undef cpu_stw_kernel_ra
 #undef cpu_stl_kernel_ra
 #undef cpu_stq_kernel_ra
@@ -199,6 +211,8 @@ static G_GNUC_UNUSED void ia32_supervisor_stq(CPUX86State *xenv, vaddr addr,
     ia32_supervisor_ldl((env), (addr), (ra))
 #define cpu_ldq_kernel_ra(env, addr, ra) \
     ia32_supervisor_ldq((env), (addr), (ra))
+#define cpu_stb_kernel_ra(env, addr, val, ra) \
+    ia32_supervisor_stb((env), (addr), (val), (ra))
 #define cpu_stw_kernel_ra(env, addr, val, ra) \
     ia32_supervisor_stw((env), (addr), (val), (ra))
 #define cpu_stl_kernel_ra(env, addr, val, ra) \
