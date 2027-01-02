@@ -395,11 +395,13 @@ uint32_t vga_ioport_read(void *opaque, uint32_t addr)
     } else {
         switch(addr) {
         case VGA_ATT_W:
-            if (s->ar_flip_flop == 0) {
-                val = s->ar_index;
-            } else {
-                val = 0;
-            }
+            /*
+             * The attribute address register, palette address source bit
+             * included, reads back at 0x3c0 in either state of the
+             * address/data flip-flop, and the read leaves the flip-flop
+             * alone.
+             */
+            val = s->ar_index;
             break;
         case VGA_ATT_R:
             index = s->ar_index & 0x1f;
