@@ -13,9 +13,10 @@
 #define TYPE_MPC105_PCI_DEVICE "mpc105"
 
 /*
- * The host has one interrupt output per PCI device number 12 to 15
- * (sysbus IRQs 0 to 3), so the board can route each to its own line.
- * Its gpio output 0 follows PICR1[FLASH_WR_EN].
+ * The host has four PCI interrupt outputs (sysbus IRQs 0 to 3).  The
+ * default map assigns one per PCI device number 12 to 15; boards with
+ * different wiring can select their own map before realize.  The gpio
+ * output 0 follows PICR1[FLASH_WR_EN].
  */
 #define MPC105_PCI_IRQ_FIRST_DEV 12
 #define MPC105_PCI_NUM_IRQS 4

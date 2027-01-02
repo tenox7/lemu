@@ -3,6 +3,7 @@
  *
  * Copyright (c) 2003-2007 Jocelyn Mayer
  * Copyright (c) 2017 Hervé Poussineau
+ * Copyright (c) 2026 Stefanos Stefanidis
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
  * of this software and associated documentation files (the "Software"), to deal
@@ -39,17 +40,29 @@
 #include "qemu/datadir.h"
 #include "hw/core/loader.h"
 #include "hw/rtc/mc146818rtc.h"
+#include "hw/pci-host/mpc105.h"
 #include "hw/isa/pc87312.h"
 #include "hw/input/vmmouse-mmio.h"
 #include "hw/char/serial-isa.h"
 #include "chardev/char.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/block/flash.h"
 #include "exec/target_page.h"
+#include "system/block-backend.h"
+#include "system/blockdev.h"
 #include "system/kvm.h"
+#include "system/qtest.h"
 #include "system/reset.h"
+#include "system/system.h"
 #include "trace.h"
 #include "elf.h"
 #include "qemu/units.h"
+
+enum PRePMachine {
+    PREP_MACHINE_40P,
+    PREP_MACHINE_POWERSTACK,
+    PREP_MACHINE_MAX
+};
 
 /* SMP is not enabled, for now */
 #define MAX_CPUS 1
@@ -62,6 +75,15 @@
 #define BIOS_ADDR         0xfff00000
 #define BIOS_SIZE         (1 * MiB)
 #define NVRAM_SIZE        0x2000
+
+/* PowerStack Ultra 60x flash: 1 MB at FF000000, repeated every 1 MB */
+#define POWERSTACK_FLASH_BASE    0xff000000
+#define POWERSTACK_FLASH_SIZE    (1 * MiB)
+#define POWERSTACK_FLASH_MIRRORS 16
+
+/* PowerStack board CSRs in ISA I/O space (ULMB60XA/PG 2-1 to 2-7) */
+#define POWERSTACK_CSR_BASE      0x0800
+#define POWERSTACK_CSR_SIZE      8
 
 /* OS/2's S3 PMI driver expects the frame buffer here */
 #define PREP_VGA_FB_BASE  0x02800000
@@ -390,7 +412,133 @@ static bool nvram_kept(Nvram *nvram)
     return object_property_get_bool(OBJECT(nvram), "persistent", NULL);
 }
 
-static void ibm_40p_init(MachineState *machine)
+static uint8_t powerstack_dram_cfg;
+static uint8_t powerstack_power_down;
+
+static uint8_t powerstack_simm_size_code(uint64_t size)
+{
+    switch (size) {
+    case 8 * MiB:
+        return 0x3;     /* 8 MB SIMM */
+    case 16 * MiB:
+        return 0x1;     /* 16 MB SIMM */
+    case 32 * MiB:
+        return 0x2;     /* 32 MB SIMM */
+    default:
+        return 0x0;     /* 4 MB or 64 MB SIMM */
+    }
+}
+
+static uint8_t powerstack_dram_config(uint64_t ram_size)
+{
+    uint8_t size = powerstack_simm_size_code(ram_size / 4);
+
+    /* Both groups are populated equally, with 60 ns SIMMs */
+    return size << 6 | 0x3 << 4 | size << 2 | 0x3;
+}
+
+static uint64_t powerstack_csr_read(void *opaque, hwaddr addr, unsigned size)
+{
+    switch (addr) {
+    case 0:
+        /* Board ID 4, no cache card (CSIZE 11) */
+        return 0x43;
+    case 2:
+        /* TERMPW, 66 MHz bus (BUS2X-), TEST-; all options present */
+        return 0x98;
+    case 4:
+        return powerstack_dram_cfg;
+    default:
+        return 0;
+    }
+}
+
+static void powerstack_csr_write(void *opaque, hwaddr addr, uint64_t val,
+                                 unsigned size)
+{
+    switch (addr) {
+    case 7:
+        /* RSPDN, AMPDN, AUDDN, IODN, TERM- */
+        powerstack_power_down = val & 0x75;
+        break;
+    default:
+        qemu_log_mask(LOG_GUEST_ERROR,
+                      "powerstack: write of 0x%" PRIx64 " to read-only CSR "
+                      "0x%" HWADDR_PRIx "\n", val, addr);
+        break;
+    }
+}
+
+static const MemoryRegionOps powerstack_csr_ops = {
+    .read = powerstack_csr_read,
+    .write = powerstack_csr_write,
+    .endianness = DEVICE_BIG_ENDIAN,
+    .valid.max_access_size = 1,
+    .impl.max_access_size = 1,
+};
+
+static void powerstack_init_flash(MachineState *machine)
+{
+    DriveInfo *dinfo = drive_get(IF_PFLASH, 0, 0);
+    MemoryRegion *sysmem = get_system_memory();
+    const char *name = machine->firmware ?: "openbios-ppc";
+    g_autofree char *filename = NULL;
+    MemoryRegion *rom;
+    int i;
+
+    if (dinfo) {
+        BlockBackend *blk = blk_by_legacy_dinfo(dinfo);
+
+        if (blk_getlength(blk) != POWERSTACK_FLASH_SIZE) {
+            error_report("powerstack: the boot flash image must be 1 MB");
+            exit(1);
+        }
+        pflash_cfi02_register(POWERSTACK_FLASH_BASE, "powerstack.flash",
+                              POWERSTACK_FLASH_SIZE, blk, 64 * KiB,
+                              POWERSTACK_FLASH_MIRRORS, 1,
+                              0x01, 0xa4, 0x00, 0x00, 0x5555, 0x2aaa, 1);
+        if (machine->firmware) {
+            warn_report("powerstack: -bios is ignored, the flash drive "
+                        "is used");
+        }
+        return;
+    }
+
+    filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, name);
+    if (!filename && !qtest_enabled()) {
+        error_report("Could not find bios image '%s'", name);
+        exit(1);
+    }
+    rom = g_new(MemoryRegion, 1);
+    memory_region_init_rom(rom, NULL, "powerstack.rom",
+                           POWERSTACK_FLASH_SIZE, &error_fatal);
+    for (i = 0; i < POWERSTACK_FLASH_MIRRORS; i++) {
+        MemoryRegion *alias = g_new(MemoryRegion, 1);
+
+        memory_region_init_alias(alias, NULL, "powerstack.rom-mirror", rom, 0,
+                                 POWERSTACK_FLASH_SIZE);
+        memory_region_add_subregion(sysmem,
+                                    POWERSTACK_FLASH_BASE +
+                                    i * POWERSTACK_FLASH_SIZE, alias);
+    }
+    if (filename) {
+        ssize_t bios_size = load_elf(filename, NULL, NULL, NULL, NULL, NULL,
+                                     NULL, NULL, ELFDATA2MSB, PPC_ELF_MACHINE,
+                                     0, 0);
+
+        if (bios_size < 0) {
+            bios_size = load_image_targphys(filename, POWERSTACK_FLASH_BASE,
+                                            POWERSTACK_FLASH_SIZE,
+                                            &error_fatal);
+        }
+        if (bios_size < 0) {
+            error_report("Could not load bios image '%s'", filename);
+            exit(1);
+        }
+    }
+}
+
+static void prep_init(MachineState *machine, enum PRePMachine mc_type)
 {
     const char *bios_name = machine->firmware ?: "openbios-ppc";
     MachineClass *mc = MACHINE_GET_CLASS(machine);
@@ -425,6 +573,18 @@ static void ibm_40p_init(MachineState *machine)
         error_report("only 6xx bus is supported on this machine");
         exit(1);
     }
+    if (mc_type == PREP_MACHINE_POWERSTACK) {
+        /* The SDR1=0 direct-map passthrough and related PowerStack
+         * behaviors are only for 604-class CPUs.  The 603/603e use a
+         * software TLB whose miss path must not be bypassed — doing so
+         * corrupts the early boot and causes NT 3.51 to bugcheck with
+         * 0x79 MISMATCHED_HAL.  The older ARC firmware that needed the
+         * passthrough does not support the 604 anyway. */
+        uint32_t pvr_version = env->spr[SPR_PVR] >> 16;
+        if (pvr_version == 0x0004) {  /* 604 family only */
+            cpu->sdr1_zero_direct_map = true;
+        }
+    }
     env->os_idle = ibm_40p_idle;
 
     /*
@@ -433,37 +593,65 @@ static void ibm_40p_init(MachineState *machine)
      * RTC and decrementer count nanoseconds, so it runs on a 1 GHz time
      * base instead.
      */
-    if (env->flags & POWERPC_FLAG_601) {
-        cpu_ppc_tb_init(env, NANOSECONDS_PER_SECOND);
-    } else {
-        cpu_ppc_tb_init(env, 60UL * 1000UL * 1000UL / 4);
+    switch (mc_type) {
+    case PREP_MACHINE_40P:
+        if (env->flags & POWERPC_FLAG_601) {
+            cpu_ppc_tb_init(env, NANOSECONDS_PER_SECOND);
+        } else {
+            cpu_ppc_tb_init(env, 60UL * 1000UL * 1000UL / 4);
+        }
+        break;
+    case PREP_MACHINE_POWERSTACK:
+        cpu_ppc_tb_init(env, 66UL * 1000UL * 1000UL / 4);
+        break;
+    default:
+        g_assert_not_reached();
     }
     qemu_register_reset(ppc_prep_reset, cpu);
 
     /* allocate and load firmware */
-    filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, bios_name);
-    if (!filename) {
-        error_report("Could not find bios image '%s'", bios_name);
-        exit(1);
+    if (mc_type == PREP_MACHINE_POWERSTACK) {
+        powerstack_init_flash(machine);
+    } else {
+        filename = qemu_find_file(QEMU_FILE_TYPE_BIOS, bios_name);
+        if (!filename) {
+            error_report("Could not find bios image '%s'", bios_name);
+            exit(1);
+        }
+        memory_region_init_rom(bios, NULL, "bios", BIOS_SIZE, &error_fatal);
+        memory_region_add_subregion(get_system_memory(), BIOS_ADDR, bios);
+        bios_size = load_elf(filename, NULL, NULL, NULL, NULL, NULL, NULL,
+                             NULL, ELFDATA2MSB, PPC_ELF_MACHINE, 0, 0);
+        if (bios_size < 0) {
+            bios_size = load_image_targphys(filename, BIOS_ADDR, BIOS_SIZE,
+                                            &error_fatal);
+        }
+        if (bios_size < 0 || bios_size > BIOS_SIZE) {
+            error_report("Could not load bios image '%s'", filename);
+            return;
+        }
+        g_free(filename);
     }
-    memory_region_init_rom(bios, NULL, "bios", BIOS_SIZE, &error_fatal);
-    memory_region_add_subregion(get_system_memory(), BIOS_ADDR, bios);
-    bios_size = load_elf(filename, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
-                         ELFDATA2MSB, PPC_ELF_MACHINE, 0, 0);
-    if (bios_size < 0) {
-        bios_size = load_image_targphys(filename, BIOS_ADDR, BIOS_SIZE,
-                                        &error_fatal);
-    }
-    if (bios_size < 0 || bios_size > BIOS_SIZE) {
-        error_report("Could not load bios image '%s'", filename);
-        return;
-    }
-    g_free(filename);
 
     /* PCI host */
-    dev = qdev_new("raven-pcihost");
-    pcihost = SYS_BUS_DEVICE(dev);
-    object_property_add_child(qdev_get_machine(), "raven", OBJECT(dev));
+    switch (mc_type) {
+    case PREP_MACHINE_40P:      /* Motorola Raven */
+        dev = qdev_new("raven-pcihost");
+        pcihost = SYS_BUS_DEVICE(dev);
+        object_property_add_child(qdev_get_machine(), "raven", OBJECT(dev));
+        break;
+    case PREP_MACHINE_POWERSTACK:   /* MPC105 ("Eagle") */
+        dev = qdev_new(TYPE_MPC105_PCI_HOST_BRIDGE);
+        pcihost = SYS_BUS_DEVICE(dev);
+        object_property_set_link(OBJECT(pcihost), "ram", OBJECT(machine->ram),
+                                 &error_fatal);
+        qdev_prop_set_uint32(dev, "ram-banks", 4);
+        qdev_prop_set_bit(dev, "powerstack-irqs", true);
+        object_property_add_child(qdev_get_machine(), "mpc105", OBJECT(dev));
+        break;
+    default:
+        g_assert_not_reached();
+    }
     sysbus_realize_and_unref(pcihost, &error_fatal);
     pci_bus = PCI_BUS(qdev_get_child_bus(dev, "pci.0"));
     if (!pci_bus) {
@@ -472,63 +660,114 @@ static void ibm_40p_init(MachineState *machine)
     }
 
     /* PCI -> ISA bridge */
-    i82378_dev = DEVICE(pci_new(PCI_DEVFN(0, 0), "i82378"));
+    if (mc_type == PREP_MACHINE_POWERSTACK) {
+        /* The PIB hangs off IDSEL 11 on the PowerStack */
+        i82378_dev = DEVICE(pci_new(PCI_DEVFN(11, 0), "i82378"));
+        /* ack-eoi disabled: NT writes manual EOIs and the auto-EOI
+         * clears the ISR before the handler runs, breaking interrupt
+         * priority and causing duplicate level-triggered interrupts. */
+        qdev_prop_set_bit(i82378_dev, "ack-eoi", false);
+        qdev_prop_set_bit(i82378_dev, "pirq-routing", true);
+    } else {
+        i82378_dev = DEVICE(pci_new(PCI_DEVFN(0, 0), "i82378"));
+    }
     qdev_realize_and_unref(i82378_dev, BUS(pci_bus), &error_fatal);
     qdev_connect_gpio_out(i82378_dev, 0,
                           qdev_get_gpio_in(DEVICE(cpu), PPC6xx_INPUT_INT));
 
-    sysbus_connect_irq(pcihost, 0, qdev_get_gpio_in(i82378_dev, PREP_PCI_IRQ));
+    if (mc_type == PREP_MACHINE_POWERSTACK) {
+        /*
+         * PPCBug never sends an EOI: the CPU acknowledge line does it.
+         * The Ultra 60x wires the MPC105 outputs to the PIB's PIRQ
+         * inputs.  The firmware programs those routes through the
+         * i82378 registers at 0x60-0x63 (82378ZB section 3.1.25); in
+         * particular, its 0x0f0f0b09 write routes PIRQ2 (SCSI) to
+         * IRQ15, which is also the PCI interrupt line used by NT.
+         */
+        qdev_connect_gpio_out_named(DEVICE(cpu), "ext-ack", 0,
+                                    qdev_get_gpio_in_named(i82378_dev,
+                                                           "ext-ack", 0));
+        for (i = 0; i < MPC105_PCI_NUM_IRQS; i++) {
+            sysbus_connect_irq(pcihost, i,
+                               qdev_get_gpio_in_named(i82378_dev,
+                                                      "pirq", i));
+        }
+    } else {
+        sysbus_connect_irq(pcihost, 0,
+                           qdev_get_gpio_in(i82378_dev, PREP_PCI_IRQ));
+    }
     isa_bus = ISA_BUS(qdev_get_child_bus(i82378_dev, "isa.0"));
 
     /* system control ports */
-    isa_dev = isa_new("prep-systemio");
-    dev = DEVICE(isa_dev);
-    qdev_prop_set_uint32(dev, "ibm-planar-id", 0xfc);
-    /*
-     * No L2 cache card is emulated. The L2 present, L2 256 KB and L2
-     * copy-back bits are active low, so set all three to report absent.
-     *
-     * This also makes the L2 cache test not appear on SMS.
-     */
-    qdev_prop_set_uint32(dev, "equipment", 0xc0 | 0x01 | 0x04 | 0x08);
-    isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+    if (mc_type == PREP_MACHINE_POWERSTACK) {
+        MemoryRegion *csr = g_new(MemoryRegion, 1);
 
-    qdev_connect_gpio_out(dev, 0, qdev_get_gpio_in(DEVICE(pcihost), 0));
+        powerstack_dram_cfg = powerstack_dram_config(machine->ram_size);
+        memory_region_init_io(csr, NULL, &powerstack_csr_ops, NULL,
+                              "powerstack-csr", POWERSTACK_CSR_SIZE);
+        memory_region_add_subregion(isa_address_space_io(NULL),
+                                    POWERSTACK_CSR_BASE, csr);
+    } else {
+        isa_dev = isa_new("prep-systemio");
+        dev = DEVICE(isa_dev);
+        /*
+         * No L2 cache card is emulated. The L2 present, L2 256 KB and L2
+         * copy-back bits are active low, so set all three to report absent.
+         *
+         * This also makes the L2 cache test not appear on SMS.
+         */
+        qdev_prop_set_uint32(dev, "ibm-planar-id", 0xfc);
+        qdev_prop_set_uint32(dev, "equipment", 0xc0 | 0x01 | 0x04 | 0x08);
+        isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
 
-    if (ibm_40p_panel) {
-        DeviceState *panel = DEVICE(isa_new("prep-panel"));
+        qdev_connect_gpio_out(dev, 0, qdev_get_gpio_in(DEVICE(pcihost), 0));
 
-        panel->id = g_strdup("panel");
-        object_property_add_child(OBJECT(machine), "front-panel",
-                                  OBJECT(panel));
-        isa_realize_and_unref(ISA_DEVICE(panel), isa_bus, &error_fatal);
-        qdev_connect_gpio_out_named(dev, "hardfile-light", 0,
-                                    qdev_get_gpio_in(panel, 0));
+        if (ibm_40p_panel) {
+            DeviceState *panel = DEVICE(isa_new("prep-panel"));
+
+            panel->id = g_strdup("panel");
+            object_property_add_child(OBJECT(machine), "front-panel",
+                                      OBJECT(panel));
+            isa_realize_and_unref(ISA_DEVICE(panel), isa_bus, &error_fatal);
+            qdev_connect_gpio_out_named(dev, "hardfile-light", 0,
+                                        qdev_get_gpio_in(panel, 0));
+        }
     }
 
-    /* Memory controller */
-    isa_dev = isa_new("rs6000-mc");
-    dev = DEVICE(isa_dev);
-    qdev_prop_set_uint32(dev, "ram-size", machine->ram_size);
-    isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+    /* Memory controller (40p only) */
+    if (mc_type == PREP_MACHINE_40P) {
+        isa_dev = isa_new("rs6000-mc");
+        dev = DEVICE(isa_dev);
+        qdev_prop_set_uint32(dev, "ram-size", machine->ram_size);
+        isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+    }
 
     /* RTC */
-    isa_dev = isa_new(TYPE_MC146818_RTC);
-    isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
-    isa_connect_gpio_out(isa_dev, 0, RTC_ISA_IRQ);
+    if (mc_type == PREP_MACHINE_POWERSTACK) {
+        /* The M48T18 combines the RTC with 8 KB of NVRAM */
+        isa_dev = isa_new("isa-m48t59");
+        isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+        m48t59 = NVRAM(isa_dev);
+    } else {
+        isa_dev = isa_new(TYPE_MC146818_RTC);
+        isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+        isa_connect_gpio_out(isa_dev, 0, RTC_ISA_IRQ);
 
-    /* initialize CMOS checksums */
-    cmos_checksum = 0x6aa9;
-    qbus_walk_children(BUS(isa_bus), prep_set_cmos_checksum, NULL, NULL, NULL,
-                       &cmos_checksum);
+        /* initialize CMOS checksums */
+        cmos_checksum = 0x6aa9;
+        qbus_walk_children(BUS(isa_bus), prep_set_cmos_checksum, NULL, NULL,
+                           NULL, &cmos_checksum);
+    }
 
     /* add some more devices */
     if (defaults_enabled()) {
-        m48t59 = NVRAM(isa_create_simple(isa_bus, "isa-m48t59"));
+        if (mc_type == PREP_MACHINE_40P) {
+            m48t59 = NVRAM(isa_create_simple(isa_bus, "isa-m48t59"));
+        }
 
         /*
-         * The 40p base system wires the CS4231A to DMA 6 (playback) and
-         * DMA 7 (capture), leaving DMA 0, 1, 3 and 5 free.
+         * The audio codec sits at 0x830 on IRQ 10, with DMA 6 for
+         * playback and DMA 7 for capture, on both boards.
          */
         isa_dev = isa_new("cs4231a");
         dev = DEVICE(isa_dev);
@@ -541,57 +780,93 @@ static void ibm_40p_init(MachineState *machine)
         }
         isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
 
-        /* Parallel port at 0x3bc on IRQ 7 leaves IRQ 5 free. */
-        isa_dev = isa_new("pc87312");
-        dev = DEVICE(isa_dev);
-        qdev_prop_set_uint32(dev, "config", 13);
-        qdev_prop_set_bit(dev, "uarts", false);
-        isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
-
-        /*
-         * VMMouse backdoor (seamless absolute mouse) for the NT vmmouse.sys
-         * driver. It adopts the i8042 inside the pc87312 super-I/O by itself
-         * and rings it as a doorbell. Mapped in the ISA/PCI memory window
-         * below the PCI BARs; the NT driver maps this page.
-         */
-        {
-            DeviceState *vmm = qdev_new(TYPE_VMMOUSE_MMIO);
-
-            sysbus_realize_and_unref(SYS_BUS_DEVICE(vmm), &error_fatal);
-            memory_region_add_subregion_overlap(get_system_memory(),
-                0xc0f00000,
-                sysbus_mmio_get_region(SYS_BUS_DEVICE(vmm), 0), 1000);
-        }
-
-        for (i = 0; i < PREP_SERIAL_PORTS; i++) {
-            Chardev *chr = serial_hd(i);
-
-            if (!chr) {
-                g_autofree char *label = g_strdup_printf("prep-serial%d", i);
-
-                chr = qemu_chr_new(label, "null", NULL);
-            }
-            isa_dev = isa_new(TYPE_ISA_SERIAL);
+        if (mc_type == PREP_MACHINE_40P) {
+            /* Parallel port at 0x3bc on IRQ 7 leaves IRQ 5 free. */
+            isa_dev = isa_new("pc87312");
             dev = DEVICE(isa_dev);
-            qdev_prop_set_uint32(dev, "index", i);
-            qdev_prop_set_chr(dev, "chardev", chr);
+            qdev_prop_set_uint32(dev, "config", 13);
+            qdev_prop_set_bit(dev, "uarts", false);
             isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+
+            /*
+             * VMMouse backdoor (seamless absolute mouse) for the NT
+             * vmmouse.sys driver. It adopts the i8042 inside the pc87312
+             * super-I/O by itself and rings it as a doorbell. Mapped in
+             * the ISA/PCI memory window below the PCI BARs; the NT driver
+             * maps this page.
+             */
+            {
+                DeviceState *vmm = qdev_new(TYPE_VMMOUSE_MMIO);
+
+                sysbus_realize_and_unref(SYS_BUS_DEVICE(vmm), &error_fatal);
+                memory_region_add_subregion_overlap(get_system_memory(),
+                    0xc0f00000,
+                    sysbus_mmio_get_region(SYS_BUS_DEVICE(vmm), 0), 1000);
+            }
+
+            for (i = 0; i < PREP_SERIAL_PORTS; i++) {
+                Chardev *chr = serial_hd(i);
+
+                if (!chr) {
+                    g_autofree char *label = g_strdup_printf("prep-serial%d",
+                                                             i);
+
+                    chr = qemu_chr_new(label, "null", NULL);
+                }
+                isa_dev = isa_new(TYPE_ISA_SERIAL);
+                dev = DEVICE(isa_dev);
+                qdev_prop_set_uint32(dev, "index", i);
+                qdev_prop_set_chr(dev, "chardev", chr);
+                isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+            }
+
+            dev = DEVICE(pci_create_simple(pci_bus, PCI_DEVFN(1, 0),
+                                           "lsi53c810"));
+            prep_onboard_scsi = PCI_DEVICE(dev);
+            lsi53c8xx_handle_legacy_cmdline(dev);
+            qdev_connect_gpio_out(dev, 0, qdev_get_gpio_in(i82378_dev,
+                                                           PREP_SCSI_IRQ));
+
+            prep_vga = pci_vga_init(pci_bus);
+
+            /* First PCNET device at PCI_DEVFN(3, 0) */
+            pci_init_nic_in_slot(pci_bus, mc->default_nic, NULL, "3");
+            pci_init_nic_devices(pci_bus, mc->default_nic);
+        } else {
+            /*
+             * PC87303 ISASIO at 0x398/0x399, strapped for the parallel
+             * port (LPT1 at 0x3bc), COM1, COM2, the floppy controller
+             * and IDE: FER 0x4f, FAR 0x11.
+             */
+            isa_dev = isa_new("pc87303");
+            qdev_prop_set_uint8(DEVICE(isa_dev), "fer", 0x4f);
+            qdev_prop_set_uint8(DEVICE(isa_dev), "far", 0x11);
+            isa_realize_and_unref(isa_dev, isa_bus, &error_fatal);
+
+            /* NCR53C810 SCSI at device 12.  Its INTA reaches the PIB
+             * through MPC105/PIRQ2, not through the legacy ext_irq
+             * output; the firmware routes PIRQ2 to IRQ15. */
+            dev = DEVICE(pci_create_simple(pci_bus, PCI_DEVFN(12, 0),
+                                           "lsi53c810"));
+            lsi53c8xx_handle_legacy_cmdline(dev);
+
+            /* CL-GD5434 graphics at device 15 */
+            if (vga_interface_type != VGA_NONE) {
+                PCIDevice *vga = pci_new(PCI_DEVFN(15, 0),
+                                         "cirrus-vga-gd5434");
+                qdev_prop_set_bit(DEVICE(vga), "report-actual-vram", true);
+                pci_realize_and_unref(vga, pci_bus, &error_fatal);
+            }
+
+            /* DEC 21041 Ethernet at device 14; the slot is a hex number */
+            pci_init_nic_in_slot(pci_bus, mc->default_nic, NULL, "e");
+            pci_init_nic_devices(pci_bus, mc->default_nic);
         }
-
-        dev = DEVICE(pci_create_simple(pci_bus, PCI_DEVFN(1, 0), "lsi53c810"));
-        prep_onboard_scsi = PCI_DEVICE(dev);
-        lsi53c8xx_handle_legacy_cmdline(dev);
-        qdev_connect_gpio_out(dev, 0, qdev_get_gpio_in(i82378_dev,
-                                                       PREP_SCSI_IRQ));
-
-        prep_vga = pci_vga_init(pci_bus);
-
-        /* First PCNET device at PCI_DEVFN(3, 0) */
-        pci_init_nic_in_slot(pci_bus, mc->default_nic, NULL, "3");
-        pci_init_nic_devices(pci_bus, mc->default_nic);
     }
-    prep_pci_bus = pci_bus;
-    qemu_add_machine_init_done_notifier(&prep_machine_done_notifier);
+    if (mc_type == PREP_MACHINE_40P) {
+        prep_pci_bus = pci_bus;
+        qemu_add_machine_init_done_notifier(&prep_machine_done_notifier);
+    }
 
     /* Prepare firmware configuration for OpenBIOS */
     dev = qdev_new(TYPE_FW_CFG_MEM);
@@ -660,7 +935,7 @@ static void ibm_40p_init(MachineState *machine)
     qemu_register_boot_set(fw_cfg_boot_set, fw_cfg);
 
     /* Prepare firmware configuration for Open Hack'Ware */
-    if (m48t59 && !nvram_kept(m48t59)) {
+    if (mc_type == PREP_MACHINE_40P && m48t59 && !nvram_kept(m48t59)) {
         PPC_NVRAM_set_params(m48t59, NVRAM_SIZE, "PREP", machine->ram_size,
                              boot_device,
                              kernel_base, kernel_size,
@@ -670,6 +945,16 @@ static void ibm_40p_init(MachineState *machine)
                              0,
                              graphic_width, graphic_height, graphic_depth);
     }
+}
+
+static void ibm_40p_init(MachineState *machine)
+{
+    prep_init(machine, PREP_MACHINE_40P);
+}
+
+static void powerstack_init(MachineState *machine)
+{
+    prep_init(machine, PREP_MACHINE_POWERSTACK);
 }
 
 static void ibm_40p_machine_init(MachineClass *mc)
@@ -731,4 +1016,59 @@ static void ibm_40p_machine_init(MachineClass *mc)
         "(default: off)");
 }
 
+static void powerstack_machine_init(MachineClass *mc)
+{
+    static GlobalProperty compat[] = {
+        /* PCI INT0-3 are level sensitive on IRQ9 and IRQ11.
+         * IRQ15 is also level: the firmware routes PIRQ2 (SCSI) to IRQ15,
+         * and PCI interrupts are level-sensitive — edge triggering loses
+         * interrupts and forces the driver to poll. */
+        { "isa-i8259-pic", "level-irqs", "0x8a00" },
+        /* The PC87303 FDC has the National mode command 0x01 */
+        { TYPE_ISA_FDC, "mode-command", "on" },
+        /* The POSTLOOP-select input is pulled high on the PowerStack. */
+        { "i8042", "inport-reply", "0xa0" },
+        /* Same i8042 reply ordering as the 40p, for NT mouse detection. */
+        { "i8042", "ctrl-reply-first", "on" },
+        /* PPCBug reads SIST0/SIST1 twice and expects them to stay set
+         * until cleared by a write of 1, as on the real 53C810. */
+        { "lsi53c810", "sist-w1c", "off" },
+        /* PPCBug loads DSP in single-step mode and uses STD to start and
+         * restart the SCRIPTS processor. */
+        { "lsi53c810", "dsp-ssm-autostart", "off" },
+        { "lsi53c810", "std-resumes", "on" },
+        /* SCSI Gross Error detection and dynamic DFE for PPCBug self-tests. */
+        { "lsi53c810", "sge-detect", "on" },
+        { "lsi53c810", "dfe-dynamic", "on" },
+        /* Real 53C810 accuracy: same properties the 40p and 7006 use.
+         * Without these the SIP bit clears too early, stacked interrupts
+         * are lost, and NT's SCSI driver polls instead of taking
+         * interrupts — causing the extreme disk slowness. */
+        { "lsi53c810", "wait-phase-idle", "on" },
+        { "lsi53c810", "stack-sist", "on" },
+        { "lsi53c810", "sip-until-read", "on" },
+        { "lsi53c810", "reg-alias", "on" },
+    };
+
+    mc->desc = "Motorola PowerStack (Ultra 60x)",
+    mc->init = powerstack_init;
+    mc->max_cpus = 1;
+    mc->default_ram_size = 128 * MiB;
+    mc->default_ram_id = "powerstack.ram";
+    mc->block_default_type = IF_SCSI;
+    mc->default_boot_order = "c";
+    mc->default_cpu_type = POWERPC_CPU_TYPE_NAME("604_v3.3");
+    mc->default_display = "cirrus";
+    mc->default_nic = "tulip-21041";
+    compat_props_add(mc->compat_props, compat, G_N_ELEMENTS(compat));
+
+    machine_add_audiodev_property(mc);
+    object_class_property_add_bool(OBJECT_CLASS(mc), "idle",
+                                   ibm_40p_get_idle, ibm_40p_set_idle);
+    object_class_property_set_description(OBJECT_CLASS(mc), "idle",
+        "Halt the CPU while AIX, Windows NT, Solaris or OS/2 is idle, "
+        "instead of spinning (default: on)");
+}
+
 DEFINE_MACHINE("40p", ibm_40p_machine_init)
+DEFINE_MACHINE("powerstack", powerstack_machine_init)

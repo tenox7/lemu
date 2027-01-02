@@ -32,6 +32,7 @@
 #include "qemu/timer.h"
 #include "qemu/log.h"
 #include "hw/isa/i8259_internal.h"
+#include "migration/vmstate.h"
 #include "trace.h"
 #include "qom/object.h"
 
@@ -70,6 +71,17 @@ struct I8259PICState {
 
     int irq_level[ISA_NUM_IRQS];
     uint64_t irq_count[ISA_NUM_IRQS];
+
+    /* Vector from a CPU acknowledge, for the following processor INTACK read. */
+    int latched_intack;
+    bool latched_intack_valid;
+    /* True when the last pic_read_irq() returned a spurious vector (no real
+     * interrupt was pending).  Callers that auto-EOI on acknowledge must
+     * not clear an ISR bit for a spurious vector — no ISR bit was set. */
+    bool last_ack_spurious;
+    /* True when the last pic_read_intack() consumed a latched vector
+     * (false means it fell through to a fresh pic_read_irq). */
+    bool last_intack_latched;
 #ifdef DEBUG_IRQ_LATENCY
     int64_t irq_time[ISA_NUM_IRQS];
 #endif
@@ -212,6 +224,9 @@ int pic_read_irq(I8259PICState *s)
     I8259CommonState *scs = I8259_COMMON(&s->i8259[1]);
     int irq, intno;
 
+    /* A new acknowledge supersedes any unconsumed CPU-acknowledge vector. */
+    s->latched_intack_valid = false;
+    s->last_ack_spurious = false;
     irq = i8259_get_irq(pcs);
     if (irq >= 0) {
         int irq2;
@@ -223,6 +238,7 @@ int pic_read_irq(I8259PICState *s)
             } else {
                 /* spurious IRQ on slave controller */
                 irq2 = 7;
+                s->last_ack_spurious = true;
             }
             intno = scs->irq_base + irq2;
             i8259_intack(pcs, irq);
@@ -247,6 +263,7 @@ int pic_read_irq(I8259PICState *s)
         /* spurious IRQ on host controller */
         irq = 7;
         intno = pcs->irq_base + irq;
+        s->last_ack_spurious = true;
     }
 
 #ifdef DEBUG_IRQ_LATENCY
@@ -258,6 +275,33 @@ int pic_read_irq(I8259PICState *s)
 
     trace_pic_interrupt(irq, intno);
     return intno;
+}
+
+void pic_latch_intack(I8259PICState *s, int intno)
+{
+    s->latched_intack = intno;
+    s->latched_intack_valid = true;
+}
+
+bool pic_last_ack_spurious(I8259PICState *s)
+{
+    return s->last_ack_spurious;
+}
+
+int pic_read_intack(I8259PICState *s)
+{
+    if (s->latched_intack_valid) {
+        s->latched_intack_valid = false;
+        s->last_intack_latched = true;
+        return s->latched_intack;
+    }
+    s->last_intack_latched = false;
+    return pic_read_irq(s);
+}
+
+bool pic_last_intack_latched(I8259PICState *s)
+{
+    return s->last_intack_latched;
 }
 
 void i8259_end_of_interrupt(I8259PICState *s, int intno)
@@ -583,6 +627,13 @@ static void i8259_pic_init(Object *obj)
     qdev_init_gpio_out(DEVICE(obj), &s->pic_out_irq, 1);
 }
 
+static void i8259_pic_reset(DeviceState *dev)
+{
+    I8259PICState *s = I8259_PIC(dev);
+
+    s->latched_intack_valid = false;
+}
+
 static void i8259_pic_realize(DeviceState *dev, Error **errp)
 {
     I8259PICState *s = I8259_PIC(dev);
@@ -643,13 +694,55 @@ static const Property i8259_pic_properties[] = {
     DEFINE_PROP_UINT16("level-irqs", I8259PICState, level_irqs, 0),
 };
 
+/*
+ * The latched INTACK vector is only valid between the CPU's external
+ * acknowledge and the following processor INTACK read.  Migrate it in a
+ * subsection that is only sent when a vector is actually latched, so
+ * machines that never use the latching path (the common case) produce
+ * the same migration stream as before.
+ */
+static bool i8259_pic_latched_intack_needed(void *opaque)
+{
+    I8259PICState *s = opaque;
+
+    return s->latched_intack_valid;
+}
+
+static const VMStateDescription vmstate_i8259_pic_latched_intack = {
+    .name = "i8259-pic/latched-intack",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = i8259_pic_latched_intack_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_INT32(latched_intack, I8259PICState),
+        VMSTATE_BOOL(latched_intack_valid, I8259PICState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static const VMStateDescription vmstate_i8259_pic = {
+    .name = "i8259-pic",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = i8259_pic_latched_intack_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_i8259_pic_latched_intack,
+        NULL
+    },
+};
+
 static void i8259_pic_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
     InterruptStatsProviderClass *ic = INTERRUPT_STATS_PROVIDER_CLASS(klass);
 
     dc->realize = i8259_pic_realize;
+    device_class_set_legacy_reset(dc, i8259_pic_reset);
     device_class_set_props(dc, i8259_pic_properties);
+    dc->vmsd = &vmstate_i8259_pic;
     ic->get_statistics = i8259_pic_get_statistics;
     ic->print_info = i8259_pic_print_info;
     /*

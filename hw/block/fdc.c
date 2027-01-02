@@ -2522,6 +2522,11 @@ typedef struct FDCtrlCommand {
     int direction;
 } FDCtrlCommand;
 
+/* National PC87303 FDC mode command: four parameters, no result phase */
+static const FDCtrlCommand fdc_mode_command = {
+    0x01, 0xff, "MODE", 4, fdctrl_handle_option
+};
+
 static const FDCtrlCommand handlers[] = {
     { FD_CMD_READ, 0x1f, "READ", 8, fdctrl_start_transfer, FD_DIR_READ },
     { FD_CMD_WRITE, 0x3f, "WRITE", 8, fdctrl_start_transfer, FD_DIR_WRITE },
@@ -2566,6 +2571,14 @@ static const FDCtrlCommand *get_command(uint8_t cmd)
     idx = command_to_handler[cmd];
     FLOPPY_DPRINTF("%s command\n", handlers[idx].name);
     return &handlers[idx];
+}
+
+static const FDCtrlCommand *fdctrl_get_command(FDCtrl *fdctrl, uint8_t cmd)
+{
+    if (fdctrl->mode_command && cmd == 0x01) {
+        return &fdc_mode_command;
+    }
+    return get_command(cmd);
 }
 
 static void fdctrl_write_data(FDCtrl *fdctrl, uint32_t value)
@@ -2647,7 +2660,7 @@ static void fdctrl_write_data(FDCtrl *fdctrl, uint32_t value)
         if (pos == 0) {
             /* The first byte specifies the command. Now we start reading
              * as many parameters as this command requires. */
-            cmd = get_command(value);
+            cmd = fdctrl_get_command(fdctrl, value);
             fdctrl->data_len = cmd->parameters + 1;
             /* A new command drops an interrupt that was never sensed */
             if (fdctrl->cmd_drops_irq &&
@@ -2669,7 +2682,7 @@ static void fdctrl_write_data(FDCtrl *fdctrl, uint32_t value)
                 break;
             }
 
-            cmd = get_command(fdctrl->fifo[0]);
+            cmd = fdctrl_get_command(fdctrl, fdctrl->fifo[0]);
             FLOPPY_DPRINTF("Calling handler for '%s'\n", cmd->name);
             cmd->handler(fdctrl, cmd->direction);
         }

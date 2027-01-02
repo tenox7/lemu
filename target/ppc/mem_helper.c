@@ -28,6 +28,10 @@
 #include "accel/tcg/probe.h"
 #include "internal.h"
 #include "qemu/atomic128.h"
+#ifndef CONFIG_USER_ONLY
+#include "exec/translation-block.h"
+#include "system/ramblock.h"
+#endif
 
 /* #define DEBUG_OP */
 
@@ -71,6 +75,54 @@ static void *probe_contiguous(CPUPPCState *env, target_ulong addr, uint32_t nb,
         return host1;
     }
     return NULL;
+}
+
+/*
+ * A misaligned access while the 60x BIU munges addresses (little-endian mode
+ * behind an MPC105): the byte at logical address A is at A ^ 7.  The ROM in
+ * real mode is not munged, only its byte lanes are reversed, as in
+ * gen_munge_addr() and PHYS_MEMOP().
+ */
+static bool munged_rom(CPUPPCState *env, target_ulong addr)
+{
+    return !FIELD_EX64(env->msr, MSR, DR) && addr >= 0xFF000000;
+}
+
+static unsigned munged_shift(MemOp op, bool rom, unsigned i)
+{
+    bool le = (op & MO_BSWAP) == MO_LE;
+
+    return 8 * (le != rom ? i : memop_size(op) - 1 - i);
+}
+
+uint64_t HELPER(ld_munged)(CPUPPCState *env, target_ulong addr, uint32_t oi)
+{
+    MemOp op = get_memop(oi);
+    int bits = 8 * memop_size(op);
+    bool rom = munged_rom(env, addr);
+    uint64_t val = 0;
+
+    for (unsigned i = 0; i < memop_size(op); i++) {
+        target_ulong ea = addr_add(env, addr, i) ^ (rom ? 0 : 7);
+
+        val |= (uint64_t)cpu_ldub_mmuidx_ra(env, ea, get_mmuidx(oi), GETPC())
+               << munged_shift(op, rom, i);
+    }
+    return op & MO_SIGN ? sextract64(val, 0, bits) : val;
+}
+
+void HELPER(st_munged)(CPUPPCState *env, target_ulong addr, uint64_t val,
+                       uint32_t oi)
+{
+    MemOp op = get_memop(oi);
+    bool rom = munged_rom(env, addr);
+
+    for (unsigned i = 0; i < memop_size(op); i++) {
+        target_ulong ea = addr_add(env, addr, i) ^ (rom ? 0 : 7);
+
+        cpu_stb_mmuidx_ra(env, ea, (uint8_t)(val >> munged_shift(op, rom, i)),
+                          get_mmuidx(oi), GETPC());
+    }
 }
 
 void HELPER(LMW)(CPUPPCState *env, target_ulong addr, uint32_t reg)
@@ -371,6 +423,26 @@ void HELPER(ICBI)(CPUPPCState *env, target_ulong addr)
      * endianness is irrelevant.
      */
     cpu_ldl_mmu(env, addr, oi, GETPC());
+
+#ifndef CONFIG_USER_ONLY
+    /*
+     * While the 60x BIU munges addresses, the instruction at A is the word at
+     * A ^ 4 in RAM. TCG looks for changed code at A, so it does not see a
+     * change of the first word of a TB at an odd word, or of the last word
+     * at an even one. The guest has to tell us here, as on the real CPU.
+     */
+    if (env->hflags & (1 << HFLAGS_MUNGE)) {
+        void *host = probe_read(env, addr, env->dcache_line_size, mmu_idx,
+                                GETPC());
+        ram_addr_t ram = host ? qemu_ram_addr_from_host(host)
+                              : RAM_ADDR_INVALID;
+
+        if (ram != RAM_ADDR_INVALID) {
+            tb_invalidate_phys_range(env_cpu(env), ram,
+                                     ram + env->dcache_line_size - 1);
+        }
+    }
+#endif
 }
 
 void HELPER(ICBIEP)(CPUPPCState *env, target_ulong addr)

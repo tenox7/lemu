@@ -132,13 +132,17 @@ config PREP
     imply TEST_DEVICES
     select CS4231A
     select RAVEN_PCI
+    select MPC105_PCI
     select I82378
     select LSI_SCSI_PCI
     select M48T59
     select PC87312
+    select PC87303
     select RS6000_MC
     select FW_CFG_PPC
     select VMMOUSE_MMIO
+    select PFLASH_CFI02
+    select VGA_CIRRUS
 
 config BEBOX
     bool

@@ -20,6 +20,10 @@ i82091aa_io_write(uint64_t addr, uint8_t index, uint64_t val) "write addr=0x%" P
 pc87312_io_read(uint32_t addr, uint32_t val) "read addr=0x%x val=0x%x"
 pc87312_io_write(uint32_t addr, uint32_t val) "write addr=0x%x val=0x%x"
 
+# i82378.c
+i82378_ext_int_ack(int intno, bool spurious, bool ack_eoi) "intno %d spurious %d ack_eoi %d"
+i82378_pirq_route(int pirq, int irq, int level) "pirq %d -> irq %d level %d"
+
 # apm.c
 apm_io_read(uint8_t addr, uint8_t val) "read addr=0x%x val=0x%02x"
 apm_io_write(uint8_t addr, uint8_t val) "write addr=0x%x val=0x%02x"

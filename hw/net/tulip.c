@@ -9,6 +9,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/log.h"
+#include "qemu/timer.h"
 #include "qapi/error.h"
 #include "hw/core/irq.h"
 #include "hw/pci/pci_device.h"
@@ -49,6 +50,30 @@ struct TULIPState {
 
     uint32_t rx_status;
     uint8_t filter[16][6];
+
+    /* 21041: the link of the SIA comes up */
+    QEMUTimer *link_timer;
+};
+
+/* The time from the start of the SIA to the link pass of 10BASE-T */
+#define TULIP_LINK_MS 100
+
+static bool tulip_link_needed(void *opaque)
+{
+    TULIPState *s = opaque;
+
+    return s->link_timer && timer_pending(s->link_timer);
+}
+
+static const VMStateDescription vmstate_tulip_link = {
+    .name = "tulip/link",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = tulip_link_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_TIMER_PTR(link_timer, TULIPState),
+        VMSTATE_END_OF_LIST()
+    }
 };
 
 static const VMStateDescription vmstate_pci_tulip = {
@@ -69,13 +94,17 @@ static const VMStateDescription vmstate_pci_tulip = {
         VMSTATE_UINT32(rx_status, TULIPState),
         VMSTATE_UINT8_2DARRAY(filter, TULIPState, 16, 6),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_tulip_link,
+        NULL
     }
 };
 
 static void tulip_desc_read(TULIPState *s, hwaddr p,
         struct tulip_descriptor *desc)
 {
-    const MemTxAttrs attrs = { .memory = true };
+    const MemTxAttrs attrs = MEMTXATTRS_UNSPECIFIED;
 
     if (s->csr[0] & CSR0_DBO) {
         ldl_be_pci_dma(&s->dev, p, &desc->status, attrs);
@@ -93,7 +122,7 @@ static void tulip_desc_read(TULIPState *s, hwaddr p,
 static void tulip_desc_write(TULIPState *s, hwaddr p,
         struct tulip_descriptor *desc)
 {
-    const MemTxAttrs attrs = { .memory = true };
+    const MemTxAttrs attrs = MEMTXATTRS_UNSPECIFIED;
 
     if (s->csr[0] & CSR0_DBO) {
         stl_be_pci_dma(&s->dev, p, desc->status, attrs);
@@ -589,9 +618,31 @@ static void tulip_autoneg(TULIPState *s)
     tulip_update_int(s);
 }
 
+/*
+ * The 21041 says with an interrupt that the 10BASE-T link is up. Windows NT
+ * sends nothing before that.
+ */
+static void tulip_link_pass(void *opaque)
+{
+    TULIPState *s = opaque;
+
+    s->csr[5] &= ~CSR5_LNF;
+    s->csr[5] |= CSR5_LNP_ANC;
+    tulip_update_int(s);
+}
+
 /* CSR13 or CSR14 was written */
 static void tulip_sia_changed(TULIPState *s)
 {
+    if (s->is_21041) {
+        if ((s->csr[13] & (CSR13_SRL | CSR13_AUI)) != CSR13_SRL) {
+            timer_del(s->link_timer);
+        } else if (!timer_pending(s->link_timer)) {
+            timer_mod(s->link_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) +
+                                     TULIP_LINK_MS);
+        }
+        return;
+    }
     if (!s->is_de500) {
         return;
     }
@@ -829,6 +880,7 @@ static void tulip_reset(TULIPState *s)
     s->csr[14] = 0xffffffff;
     s->csr[15] = 0x8ff00000;
     if (s->is_21041) {
+        timer_del(s->link_timer);
         /* MOD low: a serial ROM, not the 21040's address ROM */
         s->csr[9] &= ~CSR9_MOD;
     }
@@ -1177,6 +1229,10 @@ static void pci_tulip_realize(PCIDevice *pci_dev, Error **errp)
                   PCI_DEVICE_ID_DEC_21041;
     s->is_de500 = object_dynamic_cast(OBJECT(pci_dev), TYPE_TULIP_DE500);
 
+    if (s->is_21041) {
+        s->link_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, tulip_link_pass, s);
+    }
+
     s->eeprom = eeprom93xx_new(&pci_dev->qdev, 64);
     tulip_fill_eeprom(s);
 
@@ -1203,6 +1259,7 @@ static void pci_tulip_exit(PCIDevice *pci_dev)
     TULIPState *s = DO_UPCAST(TULIPState, dev, pci_dev);
 
     qemu_del_nic(s->nic);
+    timer_free(s->link_timer);
     qemu_free_irq(s->irq);
     eeprom93xx_free(&pci_dev->qdev, s->eeprom);
 }

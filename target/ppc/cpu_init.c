@@ -57,6 +57,8 @@
 static const Property powerpc_cpu_properties[] = {
     DEFINE_PROP_BOOL("rtas-stopped-state", PowerPCCPU,
                       rtas_stopped_state, true),
+    DEFINE_PROP_BOOL("sdr1-zero-direct-map", PowerPCCPU,
+                      sdr1_zero_direct_map, false),
 };
 
 static inline void vscr_init(CPUPPCState *env, uint32_t val)
@@ -320,7 +322,7 @@ static void register_604_sprs(CPUPPCState *env)
     /* Hardware implementation registers */
     spr_register(env, SPR_HID0, "HID0",
                  SPR_NOACCESS, SPR_NOACCESS,
-                 &spr_read_generic, &spr_write_generic,
+                 &spr_read_generic, &spr_write_6xx_hid0,
                  0x00000000);
 }
 
@@ -7412,6 +7414,7 @@ static void ppc_cpu_reset_hold(Object *obj, ResetType type)
     env->platform_le = false;
     env->platform_le_fetch = false;
     env->platform_le_governs_fetch = false;
+    env->platform_munge = false;
     env->fetch_shadow = 0;
     hreg_store_msr(env, msr, 1);
 
@@ -7618,6 +7621,15 @@ static void ppc_disas_set_info(const CPUState *cs, disassemble_info *info)
 #ifdef TARGET_PPC64
     info->cap_mode = CS_MODE_64;
 #endif
+    /* Capstone still misses a few valid PPC opcodes (for example fcmpo).
+     * Use the legacy decoder only for those skipdata words, and keep its
+     * dialect limited to the target word size. */
+#ifdef TARGET_PPC64
+    info->disassembler_options = (char *)"64";
+#else
+    info->disassembler_options = (char *)"32";
+#endif
+    info->print_insn_fallback = print_insn_ppc_fallback;
 }
 
 #ifndef CONFIG_USER_ONLY

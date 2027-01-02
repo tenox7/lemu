@@ -3,8 +3,7 @@
  *
  * Only address map A (the PReP map) is modelled, the one the BeBox uses:
  *
- *   0x00000000-0x3fffffff  RAM, decoded by the memory bank registers
- *   0x40000000-0x7fffffff  local bus slaves (PICR1[CF_LBA_EN]), board's
+ *   0x00000000-0x7fffffff  System memory, decoded by the memory bank
  *   0x80000000-0x807fffff  ISA/PCI I/O, contiguous or discontiguous
  *   0x80800000-0x80ffffff  direct-mapped PCI configuration
  *   0x81000000-0xbf7fffff  PCI I/O 0x01000000-0x3f7fffff
@@ -31,12 +30,15 @@
 #include "hw/intc/i8259.h"
 #include "hw/core/irq.h"
 #include "hw/core/cpu.h"
+#include "exec/tb-flush.h"
+#include "target/ppc/cpu.h"
 #include "qom/object.h"
+#include "migration/vmstate.h"
 #include "trace.h"
 
 OBJECT_DECLARE_SIMPLE_TYPE(MPC105State, MPC105_PCI_HOST_BRIDGE)
 
-#define MPC105_RAM_WINDOW   (1 * GiB)
+#define MPC105_RAM_WINDOW   (2 * GiB)
 #define MPC105_MAX_CHUNKS   256
 
 /* Configuration registers */
@@ -65,12 +67,22 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC105State, MPC105_PCI_HOST_BRIDGE)
 #define MPC105_MCCR4        0xfc
 
 #define PICR1_LE_MODE       0x00000020
+#define PICR1_NO_PORT_REGS  0x00000080
+#define PICR1_TEA_EN        0x00000400
 #define PICR1_FLASH_WR_EN   0x00001000
 #define PICR1_CF_MP_ID      0x00008000
 #define PICR1_XATS          0x00010000
 #define PICR1_XIO_MODE      0x00080000
 #define PICR1_RCS0          0x00100000
 #define PICR1_RO            0x0011c100
+
+#define PICR2_L2_UPDATE_EN  0x80000000
+#define PICR2_L2_EN         0x40000000
+#define PICR2_CF_FLUSH_L2   0x10000000
+
+#define MPC105_EXT_CFG1     0x092
+#define MPC105_EXT_CFG2     0x81c
+#define MPC105_EXT_CFG3     0x850
 
 #define MCCR1_MEMGO         0x00080000
 #define MCCR1_FNR           0x00400000
@@ -86,6 +98,7 @@ struct MPC105State {
     qemu_irq flash_wr_en;
 
     AddressSpace pci_io_as;
+    AddressSpace pci_memory_as;
     MemoryRegion pci_io;
     MemoryRegion isa_io;
     MemoryRegion pci_io_high;
@@ -97,13 +110,71 @@ struct MPC105State {
     unsigned nb_chunks;
     MemoryRegion bm;
     MemoryRegion bm_ram;
+    MemoryRegion bm_ram_le;
     MemoryRegion bm_pci_memory;
     AddressSpace bm_as;
+    AddressSpace bm_ram_as;
+
+    uint32_t ram_banks;
+    bool powerstack_irqs;
 };
+
+/* The PCI function (device 0 function 0) carries the configuration
+ * registers.  It is a plain PCIDevice with no extra state of its own;
+ * the wrapper struct exists so it can have a VMStateDescription with a
+ * post_load that re-runs the register-derived updates. */
+typedef struct MPC105PCIState {
+    PCIDevice parent_obj;
+} MPC105PCIState;
 
 static inline uint32_t mpc105_reg(MPC105State *s, int reg)
 {
     return pci_get_long(s->pci->config + reg);
+}
+
+/* MPC105UM Appendix B, Table B-1: in little-endian mode the 60x BIU
+ * munges every address by XORing the low bits with a value that
+ * depends on the access size. */
+static inline hwaddr mpc105_munge_xor(unsigned size)
+{
+    switch (size) {
+    case 1:
+        return 7;
+    case 2:
+        return 6;
+    case 4:
+        return 4;
+    default:
+        return 0;   /* 8 bytes: no change */
+    }
+}
+
+/* PICR1_LE_MODE configures the MPC105 to unmunge addresses and reverse
+ * the byte lanes for PCI accesses while the 60x runs little-endian
+ * (MPC105UM Appendix B).  The CPU translator emits munged addresses
+ * with flipped endianness in that mode (HFLAGS_MUNGE); the ops below
+ * undo both before forwarding to PCI.
+ *
+ * The munging itself is performed by the processor BIU only while
+ * MSR[LE] is set (MPC105UM Appendix B.2), so the bridge must only
+ * unmunge while a CPU is actually running little-endian.  PICR1_LE_MODE
+ * alone is not sufficient: firmware may set it while the CPU is still
+ * big-endian (PPCBug sets it via the port 0x92 shadow, which is a PIB
+ * register on the PowerStack per the Ultra 60x manual), and unmunging
+ * those accesses would corrupt them. */
+static bool mpc105_le_mode(MPC105State *s)
+{
+    CPUState *cs;
+
+    if (!(mpc105_reg(s, MPC105_PICR1) & PICR1_LE_MODE)) {
+        return false;
+    }
+    CPU_FOREACH(cs) {
+        if (POWERPC_CPU(cs)->env.hflags & (1 << HFLAGS_LE)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /*
@@ -135,49 +206,170 @@ static void mpc105_update_ram(MPC105State *s)
     }
     s->nb_chunks = 0;
 
-    for (bank = 0; memgo && bank < 8; bank++) {
-        int sh = bank * 8;
-        uint32_t bstart = ((start >> sh) & 0xff) << 20 |
-                          ((xstart >> sh) & 0x3) << 28;
-        uint32_t bend = ((end >> sh) & 0xff) << 20 |
-                        ((xend >> sh) & 0x3) << 28 | 0xfffff;
-        uint64_t left, at, off;
+    if (s->ram_banks) {
+        uint64_t bank_size = ram_size / s->ram_banks;
 
-        if (!(enable & (1 << bank)) || bend < bstart ||
-            placed >= ram_size) {
-            continue;
+        for (bank = 0; memgo && bank < 8; bank++) {
+            int sh = bank * 8;
+            uint32_t bstart = ((start >> sh) & 0xff) << 20 |
+                              ((xstart >> sh) & 0x3) << 28;
+            uint32_t bend = ((end >> sh) & 0xff) << 20 |
+                            ((xend >> sh) & 0x3) << 28 | 0xfffff;
+            uint64_t left, at, pos, base;
+
+            if (bank >= s->ram_banks || !(enable & (1 << bank)) ||
+                bend < bstart || !bank_size) {
+                continue;
+            }
+            base = bank * bank_size;
+            trace_mpc105_ram_bank(bank, bstart, bend, base);
+
+            left = (uint64_t)bend - bstart + 1;
+            at = bstart;
+            pos = 0;
+            while (left && s->nb_chunks < MPC105_MAX_CHUNKS) {
+                uint64_t len = MIN(left, bank_size - pos);
+                MemoryRegion *mr = &s->chunks[s->nb_chunks];
+                g_autofree char *name =
+                    g_strdup_printf("mpc105-bank%d.%u", bank, s->nb_chunks);
+
+                memory_region_init_alias(mr, OBJECT(s), name, s->ram,
+                                         base + pos, len);
+                memory_region_add_subregion(&s->ram_window, at, mr);
+                s->nb_chunks++;
+                at += len;
+                left -= len;
+                pos += len;
+                if (pos == bank_size) {
+                    pos = 0;
+                }
+            }
         }
-        trace_mpc105_ram_bank(bank, bstart, bend, placed);
+    } else {
+        for (bank = 0; memgo && bank < 8; bank++) {
+            int sh = bank * 8;
+            uint32_t bstart = ((start >> sh) & 0xff) << 20 |
+                              ((xstart >> sh) & 0x3) << 28;
+            uint32_t bend = ((end >> sh) & 0xff) << 20 |
+                            ((xend >> sh) & 0x3) << 28 | 0xfffff;
+            uint64_t left, at, off;
 
-        left = (uint64_t)bend - bstart + 1;
-        at = bstart;
-        off = placed;
-        placed += left;
-        while (left && s->nb_chunks < MPC105_MAX_CHUNKS) {
-            uint64_t len = MIN(left, ram_size - off);
-            MemoryRegion *mr = &s->chunks[s->nb_chunks];
-            g_autofree char *name = g_strdup_printf("mpc105-bank%d.%u", bank,
-                                                    s->nb_chunks);
+            if (!(enable & (1 << bank)) || bend < bstart ||
+                placed >= ram_size) {
+                continue;
+            }
+            trace_mpc105_ram_bank(bank, bstart, bend, placed);
 
-            memory_region_init_alias(mr, OBJECT(s), name, s->ram, off, len);
-            memory_region_add_subregion(&s->ram_window, at, mr);
-            s->nb_chunks++;
-            at += len;
-            left -= len;
-            off = 0;
+            left = (uint64_t)bend - bstart + 1;
+            at = bstart;
+            off = placed;
+            placed += left;
+            while (left && s->nb_chunks < MPC105_MAX_CHUNKS) {
+                uint64_t len = MIN(left, ram_size - off);
+                MemoryRegion *mr = &s->chunks[s->nb_chunks];
+                g_autofree char *name =
+                    g_strdup_printf("mpc105-bank%d.%u", bank, s->nb_chunks);
+
+                memory_region_init_alias(mr, OBJECT(s), name, s->ram, off, len);
+                memory_region_add_subregion(&s->ram_window, at, mr);
+                s->nb_chunks++;
+                at += len;
+                left -= len;
+                off = 0;
+            }
         }
     }
     memory_region_transaction_commit();
+
+    /* The RAM bank configuration changed the memory map.  Flush TBs
+     * so that they are re-translated with the correct host address
+     * mapping (db->host_addr[0]). */
+    {
+        CPUState *cs;
+        CPU_FOREACH(cs) {
+            queue_tb_flush(cs);
+        }
+    }
 }
 
 static void mpc105_update_picr1(MPC105State *s)
 {
     uint32_t picr1 = mpc105_reg(s, MPC105_PICR1);
+    bool le = !!(picr1 & PICR1_LE_MODE);
+    CPUState *cs;
 
-    if (picr1 & PICR1_LE_MODE) {
-        qemu_log_mask(LOG_UNIMP, "mpc105: little-endian mode\n");
+    CPU_FOREACH(cs) {
+        /* This platform unmunges PCI/ROM accesses in LE mode, so the
+         * CPU's BIU munging must be modelled in the translator. */
+        POWERPC_CPU(cs)->env.platform_munge = true;
+        ppc_set_platform_le(&POWERPC_CPU(cs)->env, le);
     }
+    memory_region_set_enabled(&s->bm_ram_le, le);
     qemu_set_irq(s->flash_wr_en, !!(picr1 & PICR1_FLASH_WR_EN));
+}
+
+static void mpc105_config_write(PCIDevice *d, uint32_t addr, uint32_t val,
+                                int len);
+
+static void mpc105_set_config_bits(MPC105State *s, int reg, uint32_t mask,
+                                   uint32_t bits)
+{
+    uint32_t old = mpc105_reg(s, reg);
+    uint32_t new = (old & ~mask) | (bits & mask);
+
+    if (new != old) {
+        mpc105_config_write(s->pci, reg, new, 4);
+    }
+}
+
+static bool mpc105_ext_config_addr(hwaddr addr)
+{
+    return addr == MPC105_EXT_CFG1 || addr == MPC105_EXT_CFG2 ||
+           addr == MPC105_EXT_CFG3;
+}
+
+static uint8_t mpc105_ext_config_read(MPC105State *s, hwaddr addr)
+{
+    uint32_t picr1 = mpc105_reg(s, MPC105_PICR1);
+    uint32_t picr2 = mpc105_reg(s, MPC105_PICR2);
+
+    switch (addr) {
+    case MPC105_EXT_CFG1:
+        return (picr1 & PICR1_LE_MODE) ? 0x02 : 0;
+    case MPC105_EXT_CFG2:
+        return ((picr2 & PICR2_L2_UPDATE_EN) ? 0x80 : 0) |
+               ((picr2 & PICR2_L2_EN) ? 0x40 : 0) |
+               ((picr1 & PICR1_TEA_EN) ? 0x20 : 0) |
+               ((picr2 & PICR2_CF_FLUSH_L2) ? 0x10 : 0);
+    case MPC105_EXT_CFG3:
+        return (picr1 & PICR1_XIO_MODE) ? 0 : 0x01;
+    default:
+        g_assert_not_reached();
+    }
+}
+
+static void mpc105_ext_config_write(MPC105State *s, hwaddr addr, uint8_t val)
+{
+    switch (addr) {
+    case MPC105_EXT_CFG1:
+        mpc105_set_config_bits(s, MPC105_PICR1, PICR1_LE_MODE,
+                               (val & 0x02) ? PICR1_LE_MODE : 0);
+        break;
+    case MPC105_EXT_CFG2:
+        mpc105_set_config_bits(s, MPC105_PICR2,
+                               PICR2_L2_UPDATE_EN | PICR2_L2_EN |
+                               PICR2_CF_FLUSH_L2,
+                               ((val & 0x80) ? PICR2_L2_UPDATE_EN : 0) |
+                               ((val & 0x40) ? PICR2_L2_EN : 0) |
+                               ((val & 0x10) ? PICR2_CF_FLUSH_L2 : 0));
+        mpc105_set_config_bits(s, MPC105_PICR1, PICR1_TEA_EN,
+                               (val & 0x20) ? PICR1_TEA_EN : 0);
+        break;
+    case MPC105_EXT_CFG3:
+        mpc105_set_config_bits(s, MPC105_PICR1, PICR1_XIO_MODE,
+                               (val & 0x01) ? 0 : PICR1_XIO_MODE);
+        break;
+    }
 }
 
 /* ISA/PCI I/O, 0x80000000-0x807fffff */
@@ -194,6 +386,17 @@ static uint64_t mpc105_io_read(void *opaque, hwaddr addr, unsigned size)
 {
     MPC105State *s = opaque;
     uint8_t buf[4];
+    bool le = mpc105_le_mode(s);
+
+    if (le) {
+        /* Undo the 60x BIU address munging before translating. */
+        addr ^= mpc105_munge_xor(size);
+    }
+
+    if (size == 1 && mpc105_ext_config_addr(addr) &&
+        (mpc105_reg(s, MPC105_PICR1) & PICR1_NO_PORT_REGS)) {
+        return mpc105_ext_config_read(s, addr);
+    }
 
     /* Nobody answers on ISA: the bus floats high */
     if (address_space_read(&s->pci_io_as, mpc105_io_address(s, addr),
@@ -204,9 +407,9 @@ static uint64_t mpc105_io_read(void *opaque, hwaddr addr, unsigned size)
     case 1:
         return buf[0];
     case 2:
-        return lduw_le_p(buf);
+        return le ? lduw_be_p(buf) : lduw_le_p(buf);
     case 4:
-        return ldl_le_p(buf);
+        return le ? ldl_be_p(buf) : ldl_le_p(buf);
     default:
         g_assert_not_reached();
     }
@@ -217,22 +420,42 @@ static void mpc105_io_write(void *opaque, hwaddr addr, uint64_t val,
 {
     MPC105State *s = opaque;
     uint8_t buf[4];
+    bool le = mpc105_le_mode(s);
+    bool ext;
 
-    switch (size) {
-    case 1:
-        buf[0] = val;
-        break;
-    case 2:
-        stw_le_p(buf, val);
-        break;
-    case 4:
-        stl_le_p(buf, val);
-        break;
-    default:
-        g_assert_not_reached();
+    if (le) {
+        addr ^= mpc105_munge_xor(size);
     }
-    address_space_write(&s->pci_io_as, mpc105_io_address(s, addr),
-                        MEMTXATTRS_UNSPECIFIED, buf, size);
+    ext = size == 1 && mpc105_ext_config_addr(addr);
+
+    if (!ext || !(mpc105_reg(s, MPC105_PICR1) & PICR1_NO_PORT_REGS)) {
+        switch (size) {
+        case 1:
+            buf[0] = val;
+            break;
+        case 2:
+            if (le) {
+                stw_be_p(buf, val);
+            } else {
+                stw_le_p(buf, val);
+            }
+            break;
+        case 4:
+            if (le) {
+                stl_be_p(buf, val);
+            } else {
+                stl_le_p(buf, val);
+            }
+            break;
+        default:
+            g_assert_not_reached();
+        }
+        address_space_write(&s->pci_io_as, mpc105_io_address(s, addr),
+                            MEMTXATTRS_UNSPECIFIED, buf, size);
+    }
+    if (ext) {
+        mpc105_ext_config_write(s, addr, val);
+    }
 }
 
 static const MemoryRegionOps mpc105_io_ops = {
@@ -256,8 +479,16 @@ static inline uint32_t mpc105_idsel_to_addr(hwaddr addr)
 static void mpc105_mmcfg_write(void *opaque, hwaddr addr, uint64_t val,
                                unsigned size)
 {
-    PCIBus *bus = opaque;
+    MPC105State *s = opaque;
+    PCIBus *bus = pci_get_bus(s->pci);
 
+    if (mpc105_le_mode(s)) {
+        /* Undo the BIU munging; the core already byte-swapped the data
+         * for the flipped memop, so swap it back to the natural
+         * little-endian config layout (MPC105UM 3.2.1.1). */
+        addr ^= mpc105_munge_xor(size);
+        val = size == 2 ? bswap16(val) : size == 4 ? bswap32(val) : val;
+    }
     if (!(addr >> 11)) {
         return;
     }
@@ -266,12 +497,22 @@ static void mpc105_mmcfg_write(void *opaque, hwaddr addr, uint64_t val,
 
 static uint64_t mpc105_mmcfg_read(void *opaque, hwaddr addr, unsigned size)
 {
-    PCIBus *bus = opaque;
+    MPC105State *s = opaque;
+    PCIBus *bus = pci_get_bus(s->pci);
+    uint64_t val;
 
+    if (mpc105_le_mode(s)) {
+        addr ^= mpc105_munge_xor(size);
+    }
     if (!(addr >> 11)) {
         return MAKE_64BIT_MASK(0, size * 8);
     }
-    return pci_data_read(bus, mpc105_idsel_to_addr(addr), size);
+    val = pci_data_read(bus, mpc105_idsel_to_addr(addr), size);
+    if (mpc105_le_mode(s)) {
+        /* The core swaps the value back for the flipped memop. */
+        val = size == 2 ? bswap16(val) : size == 4 ? bswap32(val) : val;
+    }
+    return val;
 }
 
 static const MemoryRegionOps mpc105_mmcfg_ops = {
@@ -280,9 +521,213 @@ static const MemoryRegionOps mpc105_mmcfg_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
+/*
+ * PCI memory window (0xc0000000-0xfeffffff) and upper PCI I/O window
+ * (0x81000000-0xbf7fffff) as seen from the CPU.  These used to be plain
+ * aliases into the PCI address spaces; they are ops regions now so that
+ * the MPC105 LE mode unmunging (PICR1_LE_MODE) can be applied: the 60x
+ * BIU munges the address and reverses the byte lanes, and the MPC105
+ * undoes both before forwarding to PCI, which keeps its little-endian
+ * layout (MPC105UM Appendix B, Figure B-5).  The region endianness is
+ * little-endian, matching the PCI devices behind it.
+ */
+static uint64_t mpc105_pci_window_read(void *opaque, hwaddr addr,
+                                       unsigned size, bool io)
+{
+    MPC105State *s = opaque;
+    uint8_t buf[8];
+    bool le = mpc105_le_mode(s);
+    AddressSpace *as = io ? &s->pci_io_as : &s->pci_memory_as;
+    hwaddr base = io ? 0x01000000 : 0;
+
+    if (le) {
+        addr ^= mpc105_munge_xor(size);
+    }
+    if (address_space_read(as, base + addr, MEMTXATTRS_UNSPECIFIED,
+                           buf, size) != MEMTX_OK) {
+        /* Master abort: the bus floats high. */
+        return MAKE_64BIT_MASK(0, size * 8);
+    }
+    switch (size) {
+    case 1:
+        return buf[0];
+    case 2:
+        return le ? lduw_be_p(buf) : lduw_le_p(buf);
+    case 4:
+        return le ? ldl_be_p(buf) : ldl_le_p(buf);
+    default:
+        g_assert_not_reached();
+    }
+}
+
+static void mpc105_pci_window_write(void *opaque, hwaddr addr, uint64_t val,
+                                    unsigned size, bool io)
+{
+    MPC105State *s = opaque;
+    uint8_t buf[8];
+    bool le = mpc105_le_mode(s);
+    AddressSpace *as = io ? &s->pci_io_as : &s->pci_memory_as;
+    hwaddr base = io ? 0x01000000 : 0;
+
+    if (le) {
+        addr ^= mpc105_munge_xor(size);
+    }
+    switch (size) {
+    case 1:
+        buf[0] = val;
+        break;
+    case 2:
+        if (le) {
+            stw_be_p(buf, val);
+        } else {
+            stw_le_p(buf, val);
+        }
+        break;
+    case 4:
+        if (le) {
+            stl_be_p(buf, val);
+        } else {
+            stl_le_p(buf, val);
+        }
+        break;
+    default:
+        g_assert_not_reached();
+    }
+    address_space_write(as, base + addr, MEMTXATTRS_UNSPECIFIED, buf, size);
+}
+
+static uint64_t mpc105_pci_memory_read(void *opaque, hwaddr addr,
+                                       unsigned size)
+{
+    return mpc105_pci_window_read(opaque, addr, size, false);
+}
+
+static void mpc105_pci_memory_write(void *opaque, hwaddr addr, uint64_t val,
+                                    unsigned size)
+{
+    mpc105_pci_window_write(opaque, addr, val, size, false);
+}
+
+static const MemoryRegionOps mpc105_pci_memory_ops = {
+    .read = mpc105_pci_memory_read,
+    .write = mpc105_pci_memory_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .impl.max_access_size = 4,
+    .valid.unaligned = true,
+};
+
+static uint64_t mpc105_pci_io_high_read(void *opaque, hwaddr addr,
+                                        unsigned size)
+{
+    return mpc105_pci_window_read(opaque, addr, size, true);
+}
+
+static void mpc105_pci_io_high_write(void *opaque, hwaddr addr, uint64_t val,
+                                     unsigned size)
+{
+    mpc105_pci_window_write(opaque, addr, val, size, true);
+}
+
+static const MemoryRegionOps mpc105_pci_io_high_ops = {
+    .read = mpc105_pci_io_high_read,
+    .write = mpc105_pci_io_high_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .impl.max_access_size = 4,
+    .valid.unaligned = true,
+};
+
+/*
+ * PCI-master view of system memory (the bm window at 0x80000000).  While
+ * a CPU runs little-endian, RAM holds the BIU-munged image, so the MPC105
+ * must unmunge addresses and reverse the byte lanes for PCI masters
+ * (MPC105UM Appendix B, Figure B-5): a PCI access of N bytes at offset A
+ * sees the same logical data as a CPU little-endian access of N bytes at
+ * 0x80000000 + A, i.e. the big-endian bytes at A ^ xor(N) reversed.
+ * In big-endian mode the window is a plain pass-through. */
+static uint64_t mpc105_bm_ram_read(void *opaque, hwaddr addr, unsigned size)
+{
+    MPC105State *s = opaque;
+    uint8_t buf[8];
+    bool le = mpc105_le_mode(s);
+
+    if (le) {
+        addr ^= mpc105_munge_xor(size);
+    }
+    if (address_space_read(&s->bm_ram_as, addr, MEMTXATTRS_UNSPECIFIED,
+                           buf, size) != MEMTX_OK) {
+        /* Master abort: the bus floats high. */
+        return MAKE_64BIT_MASK(0, size * 8);
+    }
+    switch (size) {
+    case 1:
+        return buf[0];
+    case 2:
+        return le ? lduw_be_p(buf) : lduw_le_p(buf);
+    case 4:
+        return le ? ldl_be_p(buf) : ldl_le_p(buf);
+    case 8:
+        return le ? ldq_be_p(buf) : ldq_le_p(buf);
+    default:
+        g_assert_not_reached();
+    }
+}
+
+static void mpc105_bm_ram_write(void *opaque, hwaddr addr, uint64_t val,
+                                unsigned size)
+{
+    MPC105State *s = opaque;
+    uint8_t buf[8];
+    bool le = mpc105_le_mode(s);
+
+    if (le) {
+        addr ^= mpc105_munge_xor(size);
+    }
+    switch (size) {
+    case 1:
+        buf[0] = val;
+        break;
+    case 2:
+        if (le) {
+            stw_be_p(buf, val);
+        } else {
+            stw_le_p(buf, val);
+        }
+        break;
+    case 4:
+        if (le) {
+            stl_be_p(buf, val);
+        } else {
+            stl_le_p(buf, val);
+        }
+        break;
+    case 8:
+        if (le) {
+            stq_be_p(buf, val);
+        } else {
+            stq_le_p(buf, val);
+        }
+        break;
+    default:
+        g_assert_not_reached();
+    }
+    address_space_write(&s->bm_ram_as, addr, MEMTXATTRS_UNSPECIFIED,
+                        buf, size);
+}
+
+static const MemoryRegionOps mpc105_bm_ram_ops = {
+    .read = mpc105_bm_ram_read,
+    .write = mpc105_bm_ram_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .impl.max_access_size = 8,
+    .valid.unaligned = true,
+};
+
 static uint64_t mpc105_intack_read(void *opaque, hwaddr addr, unsigned size)
 {
-    return pic_read_irq(isa_pic);
+    /* Do not acknowledge a second time after the CPU's external acknowledge. */
+    int intno = pic_read_intack(isa_pic);
+    trace_mpc105_intack_read(intno, pic_last_intack_latched(isa_pic), addr, size);
+    return intno;
 }
 
 static void mpc105_intack_write(void *opaque, hwaddr addr, uint64_t val,
@@ -303,6 +748,28 @@ static int mpc105_map_irq(PCIDevice *pci_dev, int irq_num)
 {
     return (PCI_SLOT(pci_dev->devfn) - MPC105_PCI_IRQ_FIRST_DEV) &
            (MPC105_PCI_NUM_IRQS - 1);
+}
+
+/* Motorola Ultra 60x/PowerStack board routing, ULMB60XA figure 2-5 and
+ * table B-40.  The onboard devices use INTA only.  The PIB's PIRQ route
+ * registers, not this function, select the final ISA IRQ. */
+static int mpc105_map_irq_powerstack(PCIDevice *pci_dev, int irq_num)
+{
+    static const uint8_t onboard[] = { 2, 1, 0, 3 };
+    static const uint8_t riser[3][4] = {
+        { 0, 1, 2, 2 }, /* AD16: A, B, C, D */
+        { 1, 2, 2, 0 }, /* AD17: A, B, C, D */
+        { 2, 2, 0, 1 }, /* AD18: A, B, C, D */
+    };
+    int slot = PCI_SLOT(pci_dev->devfn);
+
+    if (slot >= 12 && slot <= 15) {
+        return onboard[slot - 12];
+    }
+    if (slot >= 16 && slot <= 18) {
+        return riser[slot - 16][irq_num & 3];
+    }
+    return mpc105_map_irq(pci_dev, irq_num);
 }
 
 static void mpc105_set_irq(void *opaque, int irq_num, int level)
@@ -341,6 +808,7 @@ static void mpc105_pcihost_realize(DeviceState *d, Error **errp)
     memory_region_init(&s->pci_io, obj, "pci-io", 4 * GiB);
     memory_region_init(&s->pci_memory, obj, "pci-memory", 4 * GiB);
     address_space_init(&s->pci_io_as, &s->pci_io, "mpc105-io");
+    address_space_init(&s->pci_memory_as, &s->pci_memory, "mpc105-pci-memory");
 
     /* RAM, filled in by the bank registers */
     memory_region_init(&s->ram_window, obj, "mpc105-ram", MPC105_RAM_WINDOW);
@@ -355,12 +823,21 @@ static void mpc105_pcihost_realize(DeviceState *d, Error **errp)
     s->isa_io.disable_reentrancy_guard = true;
     memory_region_add_subregion(sysmem, 0x80000000, &s->isa_io);
 
-    memory_region_init_alias(&s->pci_io_high, obj, "mpc105-pci-io",
-                             &s->pci_io, 0x01000000, 0x3e800000);
+    /*
+     * These windows forward through the address-space API into PCI device
+     * regions that this device also owns the path back from: a device
+     * callback (e.g. an LSI register write) can run SCRIPTS synchronously,
+     * whose DMA fetches re-enter the bm-system window.  The windows are
+     * stateless forwarders, so mark them re-entrancy safe like raven does.
+     */
+    memory_region_init_io(&s->pci_io_high, obj, &mpc105_pci_io_high_ops, s,
+                          "mpc105-pci-io", 0x3e800000);
+    s->pci_io_high.disable_reentrancy_guard = true;
     memory_region_add_subregion(sysmem, 0x81000000, &s->pci_io_high);
 
-    memory_region_init_alias(&s->pci_memory_window, obj, "mpc105-pci-memory",
-                             &s->pci_memory, 0, 0x3f000000);
+    memory_region_init_io(&s->pci_memory_window, obj, &mpc105_pci_memory_ops,
+                          s, "mpc105-pci-memory", 0x3f000000);
+    s->pci_memory_window.disable_reentrancy_guard = true;
     memory_region_add_subregion(sysmem, 0xc0000000, &s->pci_memory_window);
 
     memory_region_init_io(&s->intack, obj, &mpc105_intack_ops, s,
@@ -372,7 +849,9 @@ static void mpc105_pcihost_realize(DeviceState *d, Error **errp)
     }
     qdev_init_gpio_out(d, &s->flash_wr_en, 1);
 
-    h->bus = pci_register_root_bus(d, NULL, mpc105_set_irq, mpc105_map_irq,
+    h->bus = pci_register_root_bus(d, NULL, mpc105_set_irq,
+                                   s->powerstack_irqs ?
+                                   mpc105_map_irq_powerstack : mpc105_map_irq,
                                    s, &s->pci_memory, &s->pci_io, 0,
                                    MPC105_PCI_NUM_IRQS, TYPE_PCI_BUS);
 
@@ -383,8 +862,9 @@ static void mpc105_pcihost_realize(DeviceState *d, Error **errp)
                           "pci-conf-data", 4);
     memory_region_add_subregion(&s->pci_io, 0xcfc, &h->data_mem);
 
-    memory_region_init_io(&h->mmcfg, obj, &mpc105_mmcfg_ops, h->bus,
+    memory_region_init_io(&h->mmcfg, obj, &mpc105_mmcfg_ops, s,
                           "pci-mmcfg", 0x00800000);
+    h->mmcfg.disable_reentrancy_guard = true;
     memory_region_add_subregion(sysmem, 0x80800000, &h->mmcfg);
 
     /* PCI masters see RAM at 0x80000000 */
@@ -393,8 +873,15 @@ static void mpc105_pcihost_realize(DeviceState *d, Error **errp)
                              &s->pci_memory, 0, 0x80000000);
     memory_region_init_alias(&s->bm_ram, obj, "bm-system", &s->ram_window, 0,
                              MPC105_RAM_WINDOW);
+    /* On top of it while PICR1 has the little-endian mode on */
+    memory_region_init_io(&s->bm_ram_le, obj, &mpc105_bm_ram_ops, s,
+                          "bm-system-le", MPC105_RAM_WINDOW);
+    s->bm_ram_le.disable_reentrancy_guard = true;
+    memory_region_set_enabled(&s->bm_ram_le, false);
     memory_region_add_subregion(&s->bm, 0, &s->bm_pci_memory);
     memory_region_add_subregion(&s->bm, 0x80000000, &s->bm_ram);
+    memory_region_add_subregion_overlap(&s->bm, 0x80000000, &s->bm_ram_le, 1);
+    address_space_init(&s->bm_ram_as, &s->ram_window, "mpc105-bm-ram");
     address_space_init(&s->bm_as, &s->bm, "mpc105-bm");
     pci_setup_iommu(h->bus, &mpc105_iommu_ops, s);
 
@@ -405,6 +892,8 @@ static void mpc105_pcihost_realize(DeviceState *d, Error **errp)
 static const Property mpc105_pcihost_properties[] = {
     DEFINE_PROP_LINK("ram", MPC105State, ram, TYPE_MEMORY_REGION,
                      MemoryRegion *),
+    DEFINE_PROP_UINT32("ram-banks", MPC105State, ram_banks, 0),
+    DEFINE_PROP_BOOL("powerstack-irqs", MPC105State, powerstack_irqs, false),
 };
 
 static void mpc105_pcihost_class_init(ObjectClass *klass, const void *data)
@@ -538,6 +1027,34 @@ static void mpc105_pci_realize(PCIDevice *d, Error **errp)
     mpc105_pci_reset(DEVICE(d));
 }
 
+/*
+ * After migration the PCI config space is restored by the generic PCI
+ * vmstate, but the RAM bank mappings and the PICR1-derived settings (CPU
+ * byte order, ROM mapping) are computed from those registers and are not
+ * themselves migrated.  Re-run the updates so the loaded machine matches
+ * the saved one instead of staying in the post-reset configuration.
+ */
+static int mpc105_pci_post_load(void *opaque, int version_id)
+{
+    MPC105PCIState *d = opaque;
+    MPC105State *s = mpc105_host(&d->parent_obj);
+
+    mpc105_update_ram(s);
+    mpc105_update_picr1(s);
+    return 0;
+}
+
+static const VMStateDescription vmstate_mpc105_pci = {
+    .name = "mpc105-pci",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = mpc105_pci_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_PCI_DEVICE(parent_obj, MPC105PCIState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static void mpc105_pci_class_init(ObjectClass *klass, const void *data)
 {
     PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
@@ -548,9 +1065,10 @@ static void mpc105_pci_class_init(ObjectClass *klass, const void *data)
     k->config_write = mpc105_config_write;
     k->vendor_id = PCI_VENDOR_ID_MOTOROLA;
     k->device_id = PCI_DEVICE_ID_MOTOROLA_MPC105;
-    k->revision = 0x00;
+    k->revision = 0x24;     // Use a revision found in a real chip for NT.
     k->class_id = PCI_CLASS_BRIDGE_HOST;
     device_class_set_legacy_reset(dc, mpc105_pci_reset);
+    dc->vmsd = &vmstate_mpc105_pci;
     dc->desc = "Motorola MPC105 PCI Bridge/Memory Controller";
     /* Reason: part of the host bridge, created by it */
     dc->user_creatable = false;
@@ -566,7 +1084,7 @@ static const TypeInfo mpc105_types[] = {
     {
         .name = TYPE_MPC105_PCI_DEVICE,
         .parent = TYPE_PCI_DEVICE,
-        .instance_size = sizeof(PCIDevice),
+        .instance_size = sizeof(MPC105PCIState),
         .class_init = mpc105_pci_class_init,
         .interfaces = (const InterfaceInfo[]) {
             { INTERFACE_CONVENTIONAL_PCI_DEVICE },

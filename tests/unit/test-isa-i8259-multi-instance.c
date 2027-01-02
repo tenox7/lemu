@@ -34,6 +34,8 @@ struct TestISADevice {
 int vga_interface_type = VGA_NONE;
 bool vga_interface_created;
 const VMStateInfo vmstate_info_uint8;
+const VMStateInfo vmstate_info_int32;
+const VMStateInfo vmstate_info_bool;
 
 const char *qdev_fw_name(DeviceState *dev)
 {

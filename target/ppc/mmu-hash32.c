@@ -242,8 +242,18 @@ static bool ppc_hash32_direct_store(PowerPCCPU *cpu, target_ulong sr,
     return false;
 }
 
+/*
+ * On PowerStack (MPC105) the page-table layout is independent of the
+ * processor endian mode (PowerPC ISA Book I, section 5.3.4.3) — these
+ * are physical addresses, so do not apply the platform's little-endian
+ * data munging here.  Other platforms (e.g. 40p with Raven) follow the
+ * platform LE latch, same as master.
+ */
 static bool ppc_hash32_hpte_swapped(PowerPCCPU *cpu)
 {
+    if (cpu->sdr1_zero_direct_map) {
+        return false;
+    }
     return cpu->env.platform_le;
 }
 

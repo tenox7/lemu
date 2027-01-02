@@ -172,6 +172,9 @@ struct LSIState {
     bool wait_phase_idle;
     bool stack_sist;
     bool sip_until_read;
+    bool sist_w1c;
+    bool sge_detect;
+    bool dfe_dynamic;
     bool reg_alias;
     bool reject_sdtr;
     bool select_continue;
@@ -182,6 +185,7 @@ struct LSIState {
     bool lsi_subsystem_vendor;
     uint8_t pci_revision;
     bool std_resumes;
+    bool dsp_ssm_autostart;
     bool istat_con;
     /* An absent target was selected; report STO when the SCRIPTS resume. */
     bool sto_pending;
@@ -456,11 +460,18 @@ static uint8_t lsi_ctest1(LSIState *s)
     return v;
 }
 
+static void lsi_script_scsi_interrupt(LSIState *s, int stat0, int stat1);
+
 static uint8_t lsi_sfifo_pop(LSIState *s)
 {
     uint8_t v;
 
     if (!s->sfifo_n) {
+        if (s->sge_detect) {
+            /* Data underflow: reading SCSI FIFO when empty is a SCSI Gross
+             * Error condition (LSI53C810A datasheet, SIST0 SGE bit). */
+            lsi_script_scsi_interrupt(s, LSI_SIST0_SGE, 0);
+        }
         return 0;
     }
     v = s->sfifo[0];
@@ -2237,8 +2248,8 @@ static uint8_t lsi_reg_readb(LSIState *s, int offset)
     case 0x07: /* GPREG0 */
         ret = 0x7f;
         break;
-    case 0x08: /* Revision ID */
-        ret = 0x00;
+    case 0x08: /* SFBR */
+        ret = s->sfbr;
         break;
     case 0x09: /* SOCL */
         ret = s->socl;
@@ -2250,7 +2261,23 @@ static uint8_t lsi_reg_readb(LSIState *s, int offset)
         ret = s->sbcl;
         break;
     case 0xc: /* DSTAT */
-        ret = s->dstat | LSI_DSTAT_DFE;
+        if (s->dfe_dynamic) {
+            /* DFE (bit 7) reflects whether the DMA FIFO is empty.
+             * It is 1 when all four lanes are empty, 0 when any lane
+             * holds data (LSI53C810A datasheet, DSTAT register). */
+            int i;
+            uint8_t dfe = LSI_DSTAT_DFE;
+
+            for (i = 0; i < 4; i++) {
+                if (s->dfifo_n[i] > 0) {
+                    dfe = 0;
+                    break;
+                }
+            }
+            ret = s->dstat | dfe;
+        } else {
+            ret = s->dstat | LSI_DSTAT_DFE;
+        }
         s->dstat = 0;
         lsi_update_irq(s);
         break;
@@ -2338,17 +2365,21 @@ static uint8_t lsi_reg_readb(LSIState *s, int offset)
         break;
     case 0x42: /* SIST0 */
         ret = s->sist0;
-        s->sist0 = s->sist0_stacked;
-        s->sist0_stacked = 0;
-        s->sist_unread &= ~1;
-        lsi_update_irq(s);
+        if (!s->sist_w1c) {
+            s->sist0 = s->sist0_stacked;
+            s->sist0_stacked = 0;
+            s->sist_unread &= ~1;
+            lsi_update_irq(s);
+        }
         break;
     case 0x43: /* SIST1 */
         ret = s->sist1;
-        s->sist1 = s->sist1_stacked;
-        s->sist1_stacked = 0;
-        s->sist_unread &= ~2;
-        lsi_update_irq(s);
+        if (!s->sist_w1c) {
+            s->sist1 = s->sist1_stacked;
+            s->sist1_stacked = 0;
+            s->sist_unread &= ~2;
+            lsi_update_irq(s);
+        }
         break;
     case 0x46: /* MACNTL */
         ret = 0x0f;
@@ -2643,7 +2674,14 @@ static void lsi_reg_writeb(LSIState *s, int offset, uint8_t val)
          * FIXME: if s->waiting != LSI_NOWAIT, this will only execute one
          * instruction.  Is this correct?
          */
+        /*
+         * PPCBug loads DSP in single-step mode and starts the first fetch
+         * with DCNTL.STD.  Starting here as well runs its script one
+         * instruction ahead.  Keep the legacy behavior selectable for
+         * other machines.
+         */
         if ((s->dmode & LSI_DMODE_MAN) == 0
+            && ((s->dcntl & LSI_DCNTL_SSM) == 0 || s->dsp_ssm_autostart)
             && (s->istat1 & LSI_ISTAT1_SRUN) == 0)
             lsi_execute_script(s);
         break;
@@ -2682,6 +2720,17 @@ static void lsi_reg_writeb(LSIState *s, int offset, uint8_t val)
     case 0x41: /* SIEN1 */
         s->sien1 = val;
         lsi_update_irq(s);
+        break;
+    case 0x42: /* SIST0, write 1 to clear */
+    case 0x43: /* SIST1, write 1 to clear */
+        if (s->sist_w1c) {
+            if (offset == 0x42) {
+                s->sist0 &= ~val;
+            } else {
+                s->sist1 &= ~val;
+            }
+            lsi_update_irq(s);
+        }
         break;
     case 0x47: /* GPCNTL0 */
         break;
@@ -2728,8 +2777,14 @@ static void lsi_reg_writeb(LSIState *s, int offset, uint8_t val)
         break;
     case 0x54: /* SODL, pushes the SCSI FIFO in STW test mode */
         s->sodl = (s->sodl & 0xff00) | val;
-        if ((s->stest3 & 0x01) && s->sfifo_n < sizeof(s->sfifo)) {
-            s->sfifo[s->sfifo_n++] = val;
+        if (s->stest3 & 0x01) {
+            if (s->sfifo_n < sizeof(s->sfifo)) {
+                s->sfifo[s->sfifo_n++] = val;
+            } else if (s->sge_detect) {
+                /* Data overflow: writing to a full SCSI FIFO is a SCSI
+                 * Gross Error condition. */
+                lsi_script_scsi_interrupt(s, LSI_SIST0_SGE, 0);
+            }
         }
         break;
     case 0x55:
@@ -3132,6 +3187,12 @@ static const Property lsi_properties[] = {
     DEFINE_PROP_BOOL("stack-sist", LSIState, stack_sist, false),
     /* SIP stays set until SIST0 and SIST1 have both been read. */
     DEFINE_PROP_BOOL("sip-until-read", LSIState, sip_until_read, false),
+    /* SIST0/SIST1 are write-1-to-clear and stay set when read. */
+    DEFINE_PROP_BOOL("sist-w1c", LSIState, sist_w1c, false),
+    /* Detect SCSI Gross Error conditions (SGE bit in SIST0). */
+    DEFINE_PROP_BOOL("sge-detect", LSIState, sge_detect, false),
+    /* Compute DSTAT DFE bit from actual DMA FIFO state. */
+    DEFINE_PROP_BOOL("dfe-dynamic", LSIState, dfe_dynamic, false),
     /* The 53C810 registers repeat at 0x80 in I/O; the MMIO BAR is 128 bytes. */
     DEFINE_PROP_BOOL("reg-alias", LSIState, reg_alias, false),
     /* Answer SDTR with MESSAGE REJECT instead of skipping it. */
@@ -3175,6 +3236,11 @@ static const Property lsi_properties[] = {
      * Tru64 UNIX's psiop goes on so; SINIX-N writes STD and wants no start.
      */
     DEFINE_PROP_BOOL("std-resumes", LSIState, std_resumes, false),
+    /*
+     * Writing DSP's high byte also starts SCRIPTS in single-step mode.
+     * PowerStack's firmware starts the first fetch with DCNTL.STD instead.
+     */
+    DEFINE_PROP_BOOL("dsp-ssm-autostart", LSIState, dsp_ssm_autostart, true),
     /*
      * ISTAT.CON says that the chip is connected, as SCNTL1.CON does. After
      * a WAIT RESELECT, Tru64 UNIX's SCRIPTS look there.

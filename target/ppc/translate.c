@@ -167,8 +167,17 @@ void ppc_translate_init(void)
 }
 
 /* internal defines */
+typedef struct PPCDisasInsn {
+    target_ulong pc;
+    uint32_t words[2];
+    uint8_t len;
+} PPCDisasInsn;
+
 struct DisasContext {
     DisasContextBase base;
+    PPCDisasInsn *log_insns;
+    int log_insns_count;
+    int log_insns_capacity;
     bool fetch_shadow;
     bool os_idle;
     bool idle_yield;
@@ -176,6 +185,7 @@ struct DisasContext {
     uint32_t opcode;
     /* Routine used to access memory */
     bool pr, hv, dr, le_mode;
+    bool platform_munge;   /* 60x BIU address munging active (HFLAGS_MUNGE) */
     bool lazy_tlb_flush;
     bool need_access_type;
     int mem_idx;
@@ -222,11 +232,53 @@ static inline bool is_ppe(const DisasContext *ctx)
  * ppc_code_endian_dc:
  * @dc: the disassembly context
  *
- * Return the MemOp endianness of the CODE path.
+ * Return the code endianness mode:
+ *   0 = big endian (fetch from PC, MO_BE)
+ *   1 = address munged (fetch from PC^4, MO_BE) -- 60x LE mode with
+ *       pre-munged big-endian code (ARC firmware in-place copy)
+ *   3 = little endian (fetch from PC, MO_LE) -- exception vectors
+ *       contain little-endian code written directly by the firmware
+ *
+ * When IR=1 (MMU translating), the physical address may differ from the
+ * logical address (e.g. IBAT0 maps 0x80000000 to 0x00000000).  In this
+ * case, always fetch from PC as LE (mode 3), since the byte order in
+ * memory is little-endian for code written via stwbrx.  When IR=0
+ * (real mode), physical == logical, so use the address-range-based
+ * selection below.
  */
-static inline MemOp ppc_code_endian_dc(const DisasContext *ctx)
+static inline int ppc_code_endian_dc(const DisasContext *ctx)
 {
-    return MO_BE ^ (ctx->le_mode * MO_BSWAP);
+    if (!ctx->le_mode) {
+        return 0;  /* big endian */
+    }
+    if (ctx->platform_munge) {
+        /* 60x BIU munging (MPCFPE 3.1.4.4, MPC105UM Appendix B): in
+         * little-endian mode the instruction address is XORed with
+         * 0b100 and the word is read big-endian.  The MPC105 unmunges
+         * ROM fetches, so ROM (>= 0xFF000000) is fetched big-endian
+         * from the original address and looks identical in both modes;
+         * system memory holds the "munged image" that the PC^4 fetch
+         * reads directly, and PCI is unmunged on the bridge side
+         * (hw/pci-host/mpc105.c). */
+        if (ctx->cia >= 0xFF000000) {
+            return 0;  /* ROM: big endian from PC (MPC105 unmunges) */
+        }
+        return 1;  /* munged big-endian fetch from PC^4 */
+    }
+    return 3;  /* little endian fetch from PC (no platform munging) */
+}
+
+/* Fetch one canonical opcode word.  Every word of an instruction,
+ * including the second word of a prefixed instruction, uses the same
+ * address-munging and endian mode. */
+static uint32_t ppc_code_ldl(DisasContext *ctx, CPUPPCState *env,
+                             target_ulong pc, int code_mode)
+{
+    if (code_mode == 1) {
+        return translator_ldl_end(env, &ctx->base, pc ^ 4, MO_BE);
+    }
+    return translator_ldl_end(env, &ctx->base, pc,
+                              code_mode == 3 ? MO_LE : MO_BE);
 }
 
 /* True when active word size < size of target_long.  */
@@ -840,6 +892,14 @@ void spr_write_601_hid0(DisasContext *ctx, int sprn, int gprn)
      * refetched, so the helper holds the old order until then.
      */
     gen_helper_store_hid0_601(tcg_env, cpu_gpr[gprn]);
+    ctx->base.is_jmp = DISAS_EXIT_UPDATE;
+}
+
+/* HID0 write on 6xx CPUs (604, 603e, etc.): store the value and update
+ * the platform LE latch state so that HFLAGS_DATA_BE is recomputed. */
+void spr_write_6xx_hid0(DisasContext *ctx, int sprn, int gprn)
+{
+    gen_helper_store_hid0(tcg_env, cpu_gpr[gprn]);
     ctx->base.is_jmp = DISAS_EXIT_UPDATE;
 }
 
@@ -2365,12 +2425,139 @@ static TCGv do_ea_calc_ra(DisasContext *ctx, int ra)
 #define DEF_MEMOP(op) ((op) | ctx->default_tcg_memop_mask)
 #define BSWAP_MEMOP(op) ((op) | (ctx->default_tcg_memop_mask ^ MO_BSWAP))
 
+/* 60x BIU address munging for little-endian mode (MPC105UM Appendix B,
+ * Table B-1; MPCFPE section 3.1.4.1): the effective address is XORed
+ * with a value that depends on the access size: 1 byte -> 7,
+ * 2 bytes -> 6, 4 bytes -> 4, 8 bytes -> 0.  The BIU also reverses the
+ * byte lanes, which appears here as a flipped memop endianness.  The
+ * munged address and reversed lanes are what the memory system sees;
+ * the MPC105 unmunges PCI and ROM accesses on its side, and system
+ * memory holds the resulting "munged image" directly. */
+#define PPC_MUNGE_XOR(op)                                               \
+    (((op) & MO_SIZE) == 0 ? 7 :                                        \
+     ((op) & MO_SIZE) == 1 ? 6 :                                        \
+     ((op) & MO_SIZE) == 2 ? 4 : 0)
+
+/* Physical memop seen by the memory system: the BIU reverses the byte
+ * lanes in munging mode, flipping the endianness of the access.
+ * Table B-1 only defines munging for 1/2/4/8-byte accesses, so wider
+ * accesses (vector) keep the program-view memop. */
+#define PHYS_MEMOP(ctx, op)                                             \
+    ((ctx)->platform_munge && ((op) & MO_SIZE) <= MO_64                 \
+         ? ((op) ^ MO_BSWAP) : (op))
+
+/* Apply 60x BIU address munging to a data access address when the
+ * platform munging is active (little-endian mode on an MPC105 board).
+ * The MPC105 unmunges ROM (>= 0xFF000000) accesses, so those keep the
+ * original address; system memory holds the munged image directly and
+ * PCI is unmunged on the bridge side (hw/pci-host/mpc105.c). */
+static TCGv gen_munge_addr(DisasContext *ctx, TCGv addr, int op)
+{
+    if (ctx->platform_munge) {
+        TCGv xored = tcg_temp_new();
+        TCGv ma = tcg_temp_new();
+
+        tcg_gen_xori_tl(xored, addr, PPC_MUNGE_XOR(op));
+        /* A translated high address is not necessarily ROM: NT maps its
+         * exception frames above 0xff000000 onto RAM.  Only real-mode
+         * accesses can use the virtual address to identify the ROM window. */
+        if (ctx->dr) {
+            return xored;
+        }
+        /* Unsigned compare: ROM (>= 4G-16M) keeps the original address,
+         * everything below is munged.  TCG_COND_GE would be signed and
+         * 0xFF000000 is negative as int32, which would skip the XOR for
+         * all addresses below 2G. */
+        tcg_gen_movcond_tl(TCG_COND_GEU, ma, addr,
+                           tcg_constant_tl(0xFF000000), addr, xored);
+        return ma;
+    }
+    return addr;
+}
+
+/*
+ * The address XOR only works for a naturally aligned access: the bytes of a
+ * misaligned one are not next to each other in the munged image, and can be
+ * in two doublewords.  A helper does those byte by byte.
+ */
+static bool munge_may_split(DisasContext *ctx, MemOp mop)
+{
+    return ctx->platform_munge && (mop & MO_SIZE) != MO_8 &&
+           (mop & MO_SIZE) <= MO_64 && !(mop & MO_AMASK);
+}
+
+static TCGv_i32 munge_desc(DisasContext *ctx, MemOp mop)
+{
+    return tcg_constant_i32(make_memop_idx(mop, ctx->mem_idx));
+}
+
+/*
+ * Loads and stores with the BIU munging: address XOR (gen_munge_addr) and
+ * byte-lane flip (PHYS_MEMOP).  @mop is the program-view memop.
+ */
+#define GEN_LD_MUNGE(sfx, type, from_i64)                                   \
+static void glue(glue(gen_ld_, sfx), _munge)(DisasContext *ctx, type val,   \
+                                             TCGv addr, MemOp mop)          \
+{                                                                           \
+    TCGLabel *slow = NULL, *done = NULL;                                    \
+                                                                            \
+    if (munge_may_split(ctx, mop)) {                                        \
+        slow = gen_new_label();                                             \
+        done = gen_new_label();                                             \
+        tcg_gen_brcondi_tl(TCG_COND_TSTNE, addr, memop_size(mop) - 1,       \
+                           slow);                                           \
+    }                                                                       \
+    glue(tcg_gen_qemu_ld_, sfx)(val, gen_munge_addr(ctx, addr, mop),        \
+                                ctx->mem_idx, PHYS_MEMOP(ctx, mop));        \
+    if (slow) {                                                             \
+        TCGv_i64 t = tcg_temp_new_i64();                                    \
+                                                                            \
+        tcg_gen_br(done);                                                   \
+        gen_set_label(slow);                                                \
+        gen_helper_ld_munged(t, tcg_env, addr, munge_desc(ctx, mop));       \
+        from_i64(val, t);                                                   \
+        gen_set_label(done);                                                \
+    }                                                                       \
+}
+
+#define GEN_ST_MUNGE(sfx, type, to_i64)                                     \
+static void glue(glue(gen_st_, sfx), _munge)(DisasContext *ctx, type val,   \
+                                             TCGv addr, MemOp mop)          \
+{                                                                           \
+    TCGLabel *slow = NULL, *done = NULL;                                    \
+                                                                            \
+    if (munge_may_split(ctx, mop)) {                                        \
+        slow = gen_new_label();                                             \
+        done = gen_new_label();                                             \
+        tcg_gen_brcondi_tl(TCG_COND_TSTNE, addr, memop_size(mop) - 1,       \
+                           slow);                                           \
+    }                                                                       \
+    glue(tcg_gen_qemu_st_, sfx)(val, gen_munge_addr(ctx, addr, mop),        \
+                                ctx->mem_idx, PHYS_MEMOP(ctx, mop));        \
+    if (slow) {                                                             \
+        TCGv_i64 t = tcg_temp_new_i64();                                    \
+                                                                            \
+        tcg_gen_br(done);                                                   \
+        gen_set_label(slow);                                                \
+        to_i64(t, val);                                                     \
+        gen_helper_st_munged(tcg_env, addr, t, munge_desc(ctx, mop));       \
+        gen_set_label(done);                                                \
+    }                                                                       \
+}
+
+GEN_LD_MUNGE(tl, TCGv, tcg_gen_trunc_i64_tl)
+GEN_LD_MUNGE(i32, TCGv_i32, tcg_gen_extrl_i64_i32)
+GEN_LD_MUNGE(i64, TCGv_i64, tcg_gen_mov_i64)
+GEN_ST_MUNGE(tl, TCGv, tcg_gen_extu_tl_i64)
+GEN_ST_MUNGE(i32, TCGv_i32, tcg_gen_extu_i32_i64)
+GEN_ST_MUNGE(i64, TCGv_i64, tcg_gen_mov_i64)
+
 #define GEN_QEMU_LOAD_TL(ldop, op)                                      \
 static void glue(gen_qemu_, ldop)(DisasContext *ctx,                    \
                                   TCGv val,                             \
                                   TCGv addr)                            \
 {                                                                       \
-    tcg_gen_qemu_ld_tl(val, addr, ctx->mem_idx, op);                    \
+    gen_ld_tl_munge(ctx, val, addr, op);                                \
 }
 
 GEN_QEMU_LOAD_TL(ld8u,  DEF_MEMOP(MO_UB))
@@ -2387,7 +2574,7 @@ static void glue(gen_qemu_, glue(ldop, _i64))(DisasContext *ctx,    \
                                              TCGv_i64 val,          \
                                              TCGv addr)             \
 {                                                                   \
-    tcg_gen_qemu_ld_i64(val, addr, ctx->mem_idx, op);               \
+    gen_ld_i64_munge(ctx, val, addr, op);                           \
 }
 
 GEN_QEMU_LOAD_64(ld8u,  DEF_MEMOP(MO_UB))
@@ -2405,7 +2592,7 @@ static void glue(gen_qemu_, stop)(DisasContext *ctx,                    \
                                   TCGv val,                             \
                                   TCGv addr)                            \
 {                                                                       \
-    tcg_gen_qemu_st_tl(val, addr, ctx->mem_idx, op);                    \
+    gen_st_tl_munge(ctx, val, addr, op);                                \
 }
 
 #if defined(TARGET_PPC64) || !defined(CONFIG_USER_ONLY)
@@ -2422,7 +2609,7 @@ static void glue(gen_qemu_, glue(stop, _i64))(DisasContext *ctx,  \
                                               TCGv_i64 val,       \
                                               TCGv addr)          \
 {                                                                 \
-    tcg_gen_qemu_st_i64(val, addr, ctx->mem_idx, op);             \
+    gen_st_i64_munge(ctx, val, addr, op);                         \
 }
 
 GEN_QEMU_STORE_64(st8,  DEF_MEMOP(MO_UB))
@@ -3163,8 +3350,8 @@ static void gen_eciwx(DisasContext *ctx)
     gen_set_access_type(ctx, ACCESS_EXT);
     t0 = tcg_temp_new();
     gen_addr_reg_index(ctx, t0);
-    tcg_gen_qemu_ld_tl(cpu_gpr[rD(ctx->opcode)], t0, ctx->mem_idx,
-                       DEF_MEMOP(MO_UL | MO_ALIGN));
+    gen_ld_tl_munge(ctx, cpu_gpr[rD(ctx->opcode)], t0,
+                    DEF_MEMOP(MO_UL | MO_ALIGN));
 }
 
 /* ecowx */
@@ -3175,8 +3362,8 @@ static void gen_ecowx(DisasContext *ctx)
     gen_set_access_type(ctx, ACCESS_EXT);
     t0 = tcg_temp_new();
     gen_addr_reg_index(ctx, t0);
-    tcg_gen_qemu_st_tl(cpu_gpr[rD(ctx->opcode)], t0, ctx->mem_idx,
-                       DEF_MEMOP(MO_UL | MO_ALIGN));
+    gen_st_tl_munge(ctx, cpu_gpr[rD(ctx->opcode)], t0,
+                    DEF_MEMOP(MO_UL | MO_ALIGN));
 }
 
 /* PowerPC 601 POWER bridge instructions */
@@ -4205,13 +4392,16 @@ static bool trans_EXTSWSLI(DisasContext *ctx, arg_XS *a)
 static bool do_load_locked(DisasContext *ctx, arg_X_rc *a, MemOp memop)
 {
     TCGv EA = do_ea_calc(ctx, a->ra, cpu_gpr[a->rb]);
+    TCGv ma = gen_munge_addr(ctx, EA, memop);
     TCGv gpr = cpu_gpr[a->rt];
 
     gen_set_access_type(ctx, ACCESS_RES);
 
-    tcg_gen_qemu_ld_tl(gpr, EA, ctx->mem_idx, memop | MO_ALIGN);
+    tcg_gen_qemu_ld_tl(gpr, ma, ctx->mem_idx, PHYS_MEMOP(ctx, memop) | MO_ALIGN);
 
-    tcg_gen_mov_tl(cpu_reserve, EA);
+    /* The reservation tracks the munged address so that the matching
+     * store-conditional compares equal (see do_store_cond). */
+    tcg_gen_mov_tl(cpu_reserve, ma);
     tcg_gen_movi_tl(cpu_reserve_length, memop_size(memop));
 
     tcg_gen_mov_tl(cpu_reserve_val, gpr);
@@ -5133,6 +5323,14 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     uint32_t hflags = ctx->base.tb->flags;
 
     ctx->fetch_shadow = false;
+    ctx->log_insns = NULL;
+    ctx->log_insns_count = 0;
+    ctx->log_insns_capacity = 0;
+    if (qemu_loglevel_mask(CPU_LOG_TB_IN_ASM) &&
+        qemu_log_in_addr_range(dcbase->pc_first)) {
+        ctx->log_insns_capacity = dcbase->max_insns;
+        ctx->log_insns = g_new(PPCDisasInsn, ctx->log_insns_capacity);
+    }
 
     ctx->spr_cb = env->spr_cb;
     ctx->pr = (hflags >> HFLAGS_PR) & 1;
@@ -5144,6 +5342,7 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
     ctx->access_type = -1;
     ctx->need_access_type = !mmu_is_64bit(env->mmu_model);
     ctx->le_mode = (hflags >> HFLAGS_LE) & 1;
+    ctx->platform_munge = (hflags >> HFLAGS_MUNGE) & 1;
     ctx->default_tcg_memop_mask =
         (ctx->le_mode && !((hflags >> HFLAGS_DATA_BE) & 1)) ? MO_LE : MO_BE;
     ctx->flags = env->flags;
@@ -5403,8 +5602,8 @@ static const uint32_t os2_idle_loop[][2] = {
 
 /* Check that the len words from start match loop, and return them in w */
 static bool idle_loop_match(DisasContext *ctx, CPUPPCState *env,
-                            MemOp mo_endian, target_ulong start,
-                            const uint32_t (*loop)[2], int len, uint32_t *w)
+                            target_ulong start, const uint32_t (*loop)[2],
+                            int len, uint32_t *w)
 {
     int i;
 
@@ -5415,7 +5614,7 @@ static bool idle_loop_match(DisasContext *ctx, CPUPPCState *env,
         return false;
     }
     for (i = 0; i < len; i++) {
-        w[i] = translator_ldl_end(env, &ctx->base, start + 4 * i, mo_endian);
+        w[i] = ppc_code_ldl(ctx, env, start + 4 * i, ppc_code_endian_dc(ctx));
         if ((w[i] & loop[i][1]) != loop[i][0]) {
             return false;
         }
@@ -5424,11 +5623,11 @@ static bool idle_loop_match(DisasContext *ctx, CPUPPCState *env,
 }
 
 /* After the mtmsr that enables interrupts, let helper_nt_idle() halt */
-static void gen_nt_idle(DisasContext *ctx, CPUPPCState *env, MemOp mo_endian)
+static void gen_nt_idle(DisasContext *ctx, CPUPPCState *env)
 {
     uint32_t w[ARRAY_SIZE(nt_idle_loop)];
 
-    if (idle_loop_match(ctx, env, mo_endian, ctx->cia, nt_idle_loop,
+    if (idle_loop_match(ctx, env, ctx->cia, nt_idle_loop,
                         ARRAY_SIZE(nt_idle_loop), w)) {
         gen_helper_nt_idle(tcg_env, tcg_constant_tl(ctx->base.pc_next),
                            tcg_constant_i32(IDLE_D(w[NT_IDLE_NEXT])));
@@ -5439,8 +5638,7 @@ static void gen_nt_idle(DisasContext *ctx, CPUPPCState *env, MemOp mo_endian)
  * At the back branch of the Solaris, OS/2 or NT 3.51 idle loop, let a
  * helper halt
  */
-static void gen_le_idle(DisasContext *ctx, CPUPPCState *env, uint32_t insn,
-                        MemOp mo_endian)
+static void gen_le_idle(DisasContext *ctx, CPUPPCState *env, uint32_t insn)
 {
     const int sol_len = ARRAY_SIZE(sol_idle_loop);
     const int os2_len = ARRAY_SIZE(os2_idle_loop);
@@ -5451,7 +5649,7 @@ static void gen_le_idle(DisasContext *ctx, CPUPPCState *env, uint32_t insn,
 
     if (insn == sol_idle_loop[sol_len - 1][0]) {
         start = ctx->cia - 4 * (sol_len - 1);
-        if (idle_loop_match(ctx, env, mo_endian, start, sol_idle_loop,
+        if (idle_loop_match(ctx, env, start, sol_idle_loop,
                             sol_len, w)) {
             /* The helpers read the clock: end the TB with the branch */
             translator_io_start(&ctx->base);
@@ -5461,7 +5659,7 @@ static void gen_le_idle(DisasContext *ctx, CPUPPCState *env, uint32_t insn,
         }
     } else if (insn == os2_idle_loop[os2_len - 1][0]) {
         start = ctx->cia - 4 * (os2_len - 1);
-        if (idle_loop_match(ctx, env, mo_endian, start, os2_idle_loop,
+        if (idle_loop_match(ctx, env, start, os2_idle_loop,
                             os2_len, w)) {
             translator_io_start(&ctx->base);
             gen_helper_os2_idle(tcg_env, tcg_constant_tl(start),
@@ -5475,7 +5673,7 @@ static void gen_le_idle(DisasContext *ctx, CPUPPCState *env, uint32_t insn,
         }
     } else if (insn == nt351_idle_loop[nt351_len - 1][0]) {
         start = ctx->cia - 4 * (nt351_len - 1);
-        if (idle_loop_match(ctx, env, mo_endian, start, nt351_idle_loop,
+        if (idle_loop_match(ctx, env, start, nt351_idle_loop,
                             nt351_len, w)) {
             translator_io_start(&ctx->base);
             gen_helper_nt_idle(tcg_env, tcg_constant_tl(start),
@@ -5490,9 +5688,10 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     DisasContext *ctx = container_of(dcbase, DisasContext, base);
     PowerPCCPU *cpu = POWERPC_CPU(cs);
     CPUPPCState *env = cpu_env(cs);
-    MemOp mo_endian = ppc_code_endian_dc(ctx);
     target_ulong pc;
     uint32_t insn;
+    uint32_t insn2 = 0;
+    uint8_t insn_len = 4;
     bool ok;
 
     LOG_DISAS("----------------\n");
@@ -5500,7 +5699,9 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
               ctx->base.pc_next, ctx->mem_idx, (int)msr_ir);
 
     ctx->cia = pc = ctx->base.pc_next;
-    insn = translator_ldl_end(env, dcbase, pc, mo_endian);
+    int code_mode = ppc_code_endian_dc(ctx);
+    MemOp mo_endian = (code_mode == 3) ? MO_LE : MO_BE;
+    insn = ppc_code_ldl(ctx, env, pc, code_mode);
     ctx->base.pc_next = pc += 4;
 
     if (env->fetch_shadow > 0) {
@@ -5511,7 +5712,7 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
 
 #if !defined(CONFIG_USER_ONLY)
     if (ctx->os_idle && ctx->le_mode) {
-        gen_le_idle(ctx, env, insn, mo_endian);
+        gen_le_idle(ctx, env, insn);
     } else if (ctx->os_idle) {
         gen_aix_idle(ctx, env, insn, mo_endian);
     }
@@ -5530,7 +5731,8 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
         gen_exception_err(ctx, POWERPC_EXCP_ALIGN, POWERPC_EXCP_ALIGN_INSN);
         ok = true;
     } else {
-        uint32_t insn2 = translator_ldl_end(env, dcbase, pc, mo_endian);
+        insn2 = ppc_code_ldl(ctx, env, pc, code_mode);
+        insn_len = 8;
         ctx->base.pc_next = pc += 4;
         ok = decode_insn64(ctx, deposit64(insn2, 32, 32, insn));
     }
@@ -5540,7 +5742,7 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
 #if !defined(CONFIG_USER_ONLY)
     if (ctx->os_idle && ctx->le_mode && insn == nt_idle_loop[0][0] &&
         ctx->base.is_jmp == DISAS_EXIT_UPDATE) {
-        gen_nt_idle(ctx, env, mo_endian);
+        gen_nt_idle(ctx, env);
     }
 #endif
 
@@ -5551,6 +5753,17 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
     /* End the TB when crossing a page boundary. */
     if (ctx->base.is_jmp == DISAS_NEXT && !(pc & ~TARGET_PAGE_MASK)) {
         ctx->base.is_jmp = DISAS_TOO_MANY;
+    }
+
+    if (ctx->log_insns) {
+        PPCDisasInsn *entry;
+
+        assert(ctx->log_insns_count < ctx->log_insns_capacity);
+        entry = &ctx->log_insns[ctx->log_insns_count++];
+        entry->pc = ctx->cia;
+        entry->words[0] = insn;
+        entry->words[1] = insn2;
+        entry->len = insn_len;
     }
 }
 
@@ -5631,12 +5844,44 @@ static void ppc_tr_tb_stop(DisasContextBase *dcbase, CPUState *cs)
     }
 }
 
+static bool ppc_tr_disas_log(const DisasContextBase *dcbase,
+                             CPUState *cs, FILE *logfile)
+{
+    const DisasContext *ctx = container_of(dcbase, DisasContext, base);
+    int i;
+
+    if (!ctx->log_insns || ctx->log_insns_count == 0) {
+        return false;
+    }
+
+    fprintf(logfile, "IN: %s\n", lookup_symbol(dcbase->pc_first));
+    for (i = 0; i < ctx->log_insns_count; i++) {
+        const PPCDisasInsn *entry = &ctx->log_insns[i];
+        DisasContextBase fake = {
+            .pc_first = entry->pc,
+            .fake_insn = true,
+            .record_len = entry->len,
+        };
+
+        /* The translator has already converted the fetch to a canonical
+         * opcode word.  Present that word as big-endian bytes so Capstone
+         * does not apply the current data endianness a second time. */
+        stl_be_p(fake.record, entry->words[0]);
+        if (entry->len == 8) {
+            stl_be_p(fake.record + 4, entry->words[1]);
+        }
+        target_disas_with_endian(logfile, cs, &fake, BFD_ENDIAN_BIG);
+    }
+    return true;
+}
+
 static const TranslatorOps ppc_tr_ops = {
     .init_disas_context = ppc_tr_init_disas_context,
     .tb_start           = ppc_tr_tb_start,
     .insn_start         = ppc_tr_insn_start,
     .translate_insn     = ppc_tr_translate_insn,
     .tb_stop            = ppc_tr_tb_stop,
+    .disas_log          = ppc_tr_disas_log,
 };
 
 void ppc_translate_code(CPUState *cs, TranslationBlock *tb,
@@ -5646,4 +5891,5 @@ void ppc_translate_code(CPUState *cs, TranslationBlock *tb,
 
     translator_loop(cs, tb, max_insns, pc, host_pc, &ppc_tr_ops, &ctx.base,
                     TCG_TYPE_VA);
+    g_free(ctx.log_insns);
 }

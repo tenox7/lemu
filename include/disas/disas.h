@@ -2,11 +2,15 @@
 #define QEMU_DISAS_H
 
 #include "monitor/hmp.h"
+#include "disas/dis-asm.h"
 
 /* Disassemble this for me please... (debugging). */
 #ifdef CONFIG_TCG
 void disas(FILE *out, const void *code, size_t size);
 void target_disas(FILE *out, CPUState *cpu, const DisasContextBase *db);
+void target_disas_with_endian(FILE *out, CPUState *cpu,
+                              const DisasContextBase *db,
+                              enum bfd_endian endian);
 #endif
 
 void monitor_disas(MonitorHMP *hmp, CPUState *cpu, uint64_t pc,

@@ -553,7 +553,13 @@ static bool os_idle_read(CPUPPCState *env, target_ulong va, uint32_t *val)
     }
     /* ppc_xlate() gives the page; the word does not cross it */
     pa = (pa & TARGET_PAGE_MASK) | (va & ~TARGET_PAGE_MASK);
-    *val = address_space_ldl_le(cs->as, pa, MEMTXATTRS_UNSPECIFIED, &res);
+    if (env->hflags & (1 << HFLAGS_MUNGE)) {
+        /* RAM has the image that the 60x BIU munged */
+        *val = address_space_ldl_be(cs->as, pa ^ 4, MEMTXATTRS_UNSPECIFIED,
+                                    &res);
+    } else {
+        *val = address_space_ldl_le(cs->as, pa, MEMTXATTRS_UNSPECIFIED, &res);
+    }
     return res == MEMTX_OK;
 }
 
@@ -682,11 +688,24 @@ static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
 
 void HELPER(RFI)(CPUPPCState *env)
 {
-    /* SRR1 does not hold MSR[ILE], rfi leaves it unchanged */
+    /*
+     * Per MPC603eUM 4.2.1.1, Figure 4-3 and Table 4-6: on exception,
+     * MSR bits 16-31 (IBM numbering) are saved into the corresponding
+     * SRR1 bit positions, so MSR[LE] (IBM bit 31) is saved in SRR1's own
+     * LE position (value bit 0), while MSR[ILE] (IBM bit 15) is not saved
+     * at all -- SRR1's high half carries exception-specific information
+     * instead.  rfi copies the saved bits back into the MSR, so MSR[LE]
+     * is restored from SRR1's LE position and MSR[ILE] is left unchanged.
+     * (On exception MSR[LE] itself is loaded from MSR[ILE], per Table 4-8.)
+     * QEMU bit positions: MSR_ILE = value bit 16, MSR_LE = value bit 0.
+     */
     target_ulong ile = env->msr & (1ULL << MSR_ILE);
-    target_ulong msr = env->spr[SPR_SRR1] & 0xfffffffful & ~(1ULL << MSR_ILE);
+    target_ulong msr = env->spr[SPR_SRR1] & 0xfffffffful;
 
-    do_rfi(env, env->spr[SPR_SRR0], msr | ile);
+    /* MSR[ILE] is not saved in SRR1; rfi leaves it unchanged. */
+    msr = (msr & ~(1ULL << MSR_ILE)) | ile;
+
+    do_rfi(env, env->spr[SPR_SRR0], msr);
 }
 
 #ifdef TARGET_PPC64

@@ -100,6 +100,10 @@ typedef struct CirrusVGAState {
     int real_vram_size; /* XXX: suppress that */
     int device_id;
     int bustype;
+    /* PowerStack quirk: report the actual VRAM size in SR15/SR0F and
+     * make SR15 read-only, so the guest driver computes the hardware
+     * cursor pattern address from the same base as real_vram_size. */
+    bool report_actual_vram;
 } CirrusVGAState;
 
 void cirrus_init_common(CirrusVGAState *s, Object *owner,

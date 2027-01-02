@@ -17,7 +17,9 @@ static int translator_read_memory(bfd_vma memaddr, bfd_byte *myaddr,
     return translator_st(db, myaddr, memaddr, length) ? 0 : EIO;
 }
 
-void target_disas(FILE *out, CPUState *cpu, const struct DisasContextBase *db)
+void target_disas_with_endian(FILE *out, CPUState *cpu,
+                              const struct DisasContextBase *db,
+                              enum bfd_endian endian)
 {
     uint64_t code = db->pc_first;
     size_t size = translator_st_len(db);
@@ -26,6 +28,10 @@ void target_disas(FILE *out, CPUState *cpu, const struct DisasContextBase *db)
     CPUDebug s;
 
     disas_initialize_debug_target(&s, cpu);
+    if (endian != BFD_ENDIAN_UNKNOWN) {
+        s.info.endian = endian;
+        s.info.display_endian = endian;
+    }
     s.info.read_memory_func = translator_read_memory;
     s.info.application_data = (void *)db;
     s.info.fprintf_func = fprintf;
@@ -57,6 +63,11 @@ void target_disas(FILE *out, CPUState *cpu, const struct DisasContextBase *db)
             break;
         }
     }
+}
+
+void target_disas(FILE *out, CPUState *cpu, const struct DisasContextBase *db)
+{
+    target_disas_with_endian(out, cpu, db, BFD_ENDIAN_UNKNOWN);
 }
 
 #ifdef CONFIG_PLUGIN

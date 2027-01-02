@@ -340,6 +340,10 @@ typedef struct disassemble_info {
      */
     int (*print_insn)(bfd_vma addr, struct disassemble_info *info);
 
+  /* Optional fallback for instructions Capstone reports as skipdata.
+   * Return zero without printing if the instruction is not recognized. */
+    int (*print_insn_fallback)(bfd_vma addr, struct disassemble_info *info);
+
   /* Function called to determine if there is a symbol at the given ADDR.
      If there is, the function returns 1, otherwise it returns 0.
      This is used by ports which support an overlay manager where
@@ -437,8 +441,10 @@ int print_insn_m88k             (bfd_vma, disassemble_info*);
 int print_insn_mn10200          (bfd_vma, disassemble_info*);
 int print_insn_mn10300          (bfd_vma, disassemble_info*);
 int print_insn_ns32k            (bfd_vma, disassemble_info*);
+int print_insn_ppc              (bfd_vma, disassemble_info*);
 int print_insn_big_powerpc      (bfd_vma, disassemble_info*);
 int print_insn_little_powerpc   (bfd_vma, disassemble_info*);
+int print_insn_ppc_fallback     (bfd_vma, disassemble_info*);
 int print_insn_rs6000           (bfd_vma, disassemble_info*);
 int print_insn_w65              (bfd_vma, disassemble_info*);
 int print_insn_d10v             (bfd_vma, disassemble_info*);

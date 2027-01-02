@@ -130,6 +130,8 @@ struct FDCtrl {
     bool cmd_drops_irq;
     /* RECALIBRATE with no drive ends with an equipment check */
     bool recal_eqpmt_check;
+    /* National PC87303 mode command 0x01 takes four parameters */
+    bool mode_command;
     /*
      * The DOR alone selects the drive, as on the chip: the unit in a command
      * only comes back in the status. Off, the unit in the command does.

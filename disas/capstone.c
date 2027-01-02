@@ -8,6 +8,7 @@
 #include "qemu/ctype.h"
 #include "disas/dis-asm.h"
 #include "disas/capstone.h"
+#include "disas-internal.h"
 
 
 /*
@@ -222,6 +223,38 @@ static char *cap_name_numbers(const char *op_str, bool branch,
     return g_string_free(s, false);
 }
 
+/* Try the target's legacy decoder for a word Capstone skipped.  Capture
+ * its output so an unrecognized word can still use the normal .byte path. */
+static bool cap_dump_insn_fallback(disassemble_info *info, cs_insn *insn)
+{
+    GString *text;
+    FILE *saved_stream;
+    fprintf_function saved_printf;
+    int count;
+
+    if (insn->id != 0 || insn->size != 4 || !info->print_insn_fallback) {
+        return false;
+    }
+
+    text = g_string_new(NULL);
+    saved_stream = info->stream;
+    saved_printf = info->fprintf_func;
+    info->stream = (FILE *)text;
+    info->fprintf_func = disas_gstring_printf;
+    count = info->print_insn_fallback(insn->address, info);
+    info->stream = saved_stream;
+    info->fprintf_func = saved_printf;
+
+    if (count <= 0) {
+        g_string_free(text, true);
+        return false;
+    }
+
+    info->fprintf_func(info->stream, "  %s\n", text->str);
+    g_string_free(text, true);
+    return true;
+}
+
 /*
  * One instruction.  With @name (LEMU, for the monitor), its address
  * and the addresses in it get names.
@@ -261,6 +294,10 @@ static void cap_dump_insn_named(disassemble_info *info, cs_insn *insn,
         int width = (split - n) / info->cap_insn_unit;
         width *= (2 * info->cap_insn_unit + 1);
         print(stream, "%*s", width, "");
+    }
+
+    if (cap_dump_insn_fallback(info, insn)) {
+        return;
     }
 
     /* Print the actual instruction.  */

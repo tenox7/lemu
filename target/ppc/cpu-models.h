@@ -208,6 +208,11 @@ enum {
     CPU_POWERPC_601_v1             = 0x00010001,
     CPU_POWERPC_601_v2             = 0x00010002,
     CPU_POWERPC_603                = 0x00030100,
+    CPU_POWERPC_603_V11            = 0x00030101,
+    CPU_POWERPC_603_V20            = 0x00030200,
+    CPU_POWERPC_603_V30            = 0x00030300,
+    CPU_POWERPC_603_V31            = 0x00030301,
+    CPU_POWERPC_603_V32            = 0x00030302,
     CPU_POWERPC_603E_v11           = 0x00060101,
     CPU_POWERPC_603E_v12           = 0x00060102,
     CPU_POWERPC_603E_v13           = 0x00060103,
@@ -222,8 +227,8 @@ enum {
     CPU_POWERPC_603E7v2            = 0x00070201,
     CPU_POWERPC_603E7              = 0x00070200,
     CPU_POWERPC_603P               = 0x00070000,
-    /* XXX: missing 0x00040303 (604) */
     CPU_POWERPC_604                = 0x00040103,
+    CPU_POWERPC_604_v33            = 0x00040303,
     /* XXX: missing 0x00091203 */
     /* XXX: missing 0x00092110 */
     /* XXX: missing 0x00092120 */

@@ -81,11 +81,15 @@ static bool do_ldst(DisasContext *ctx, int rt, int ra, TCGv displ, bool update,
     gen_set_access_type(ctx, ACCESS_INT);
 
     ea = do_ea_calc(ctx, ra, displ);
-    mop ^= ctx->default_tcg_memop_mask;
+    /* Program-view memop; gen_ld/st_tl_munge apply the 60x BIU address
+     * munging and byte-lane flip when the platform munging is active
+     * (MPC105UM Appendix B).  ea keeps the original effective address
+     * for the update case. */
+    mop |= ctx->default_tcg_memop_mask;
     if (store) {
-        tcg_gen_qemu_st_tl(cpu_gpr[rt], ea, ctx->mem_idx, mop);
+        gen_st_tl_munge(ctx, cpu_gpr[rt], ea, mop);
     } else {
-        tcg_gen_qemu_ld_tl(cpu_gpr[rt], ea, ctx->mem_idx, mop);
+        gen_ld_tl_munge(ctx, cpu_gpr[rt], ea, mop);
     }
     if (update) {
         tcg_gen_mov_tl(cpu_gpr[ra], ea);
@@ -258,18 +262,19 @@ static bool do_store_cond(DisasContext *ctx, arg_X *a, MemOp mop)
 {
     TCGLabel *lfail = gen_new_label();
     TCGv ea = do_ea_calc(ctx, a->ra, cpu_gpr[a->rb]);
+    TCGv ma = gen_munge_addr(ctx, ea, mop | ctx->default_tcg_memop_mask);
     TCGv cr0 = tcg_temp_new();
     TCGv t0 = tcg_temp_new();
 
     tcg_gen_mov_tl(cr0, cpu_so);
     gen_set_access_type(ctx, ACCESS_RES);
 
-    tcg_gen_brcond_tl(TCG_COND_NE, ea, cpu_reserve, lfail);
+    tcg_gen_brcond_tl(TCG_COND_NE, ma, cpu_reserve, lfail);
     tcg_gen_brcondi_tl(TCG_COND_NE, cpu_reserve_length, memop_size(mop), lfail);
 
-    tcg_gen_atomic_cmpxchg_tl(t0, cpu_reserve, cpu_reserve_val,
+    tcg_gen_atomic_cmpxchg_tl(t0, ma, cpu_reserve_val,
                               cpu_gpr[a->rt], ctx->mem_idx,
-                              DEF_MEMOP(mop) | MO_ALIGN);
+                              PHYS_MEMOP(ctx, DEF_MEMOP(mop)) | MO_ALIGN);
     tcg_gen_setcond_tl(TCG_COND_EQ, t0, t0, cpu_reserve_val);
     tcg_gen_shli_tl(t0, t0, CRF_EQ_BIT);
     tcg_gen_or_tl(cr0, cr0, t0);

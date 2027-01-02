@@ -195,7 +195,10 @@ void HELPER(store_ibatu)(CPUPPCState *env, uint32_t nr, target_ulong value)
 
     dump_store_bat(env, 'I', 0, nr, value);
     if (env->IBAT[0][nr] != value) {
-        mask = (value << 15) & 0x0FFE0000UL;
+        /* Mask for BEPI/BRPN clearing: only the BL field, shifted.
+         * Do NOT use (value << 15) directly — the BEPI field (bits
+         * 17-31) would overflow 32 bits when shifted. */
+        mask = (value & 0x0001FFFCUL) << 15;
 #if !defined(FLUSH_ALL_TLBS)
         do_invalidate_BAT(env, env->IBAT[0][nr], mask);
 #endif
@@ -203,7 +206,6 @@ void HELPER(store_ibatu)(CPUPPCState *env, uint32_t nr, target_ulong value)
          * When storing valid upper BAT, mask BEPI and BRPN and
          * invalidate all TLBs covered by this BAT
          */
-        mask = (value << 15) & 0x0FFE0000UL;
         env->IBAT[0][nr] = (value & 0x00001FFFUL) |
             (value & ~0x0001FFFFUL & ~mask);
         env->IBAT[1][nr] = (env->IBAT[1][nr] & 0x0000007B) |
@@ -230,13 +232,14 @@ void HELPER(store_dbatu)(CPUPPCState *env, uint32_t nr, target_ulong value)
     if (env->DBAT[0][nr] != value) {
         /*
          * When storing valid upper BAT, mask BEPI and BRPN and
-         * invalidate all TLBs covered by this BAT
+         * invalidate all TLBs covered by this BAT.
+         * Only the BL field (bits 2-16) is shifted — the BEPI field
+         * would overflow 32 bits when shifted.
          */
-        mask = (value << 15) & 0x0FFE0000UL;
+        mask = (value & 0x0001FFFCUL) << 15;
 #if !defined(FLUSH_ALL_TLBS)
         do_invalidate_BAT(env, env->DBAT[0][nr], mask);
 #endif
-        mask = (value << 15) & 0x0FFE0000UL;
         env->DBAT[0][nr] = (value & 0x00001FFFUL) |
             (value & ~0x0001FFFFUL & ~mask);
         env->DBAT[1][nr] = (env->DBAT[1][nr] & 0x0000007B) |

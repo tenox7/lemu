@@ -308,6 +308,7 @@ static const Property isa_fdc_properties[] = {
     DEFINE_PROP_BOOL("cmd-drops-irq", FDCtrlISABus, state.cmd_drops_irq, false),
     DEFINE_PROP_BOOL("recal-eqpmt-check", FDCtrlISABus,
                      state.recal_eqpmt_check, false),
+    DEFINE_PROP_BOOL("mode-command", FDCtrlISABus, state.mode_command, false),
     DEFINE_PROP_SIGNED("fdtypeA", FDCtrlISABus, state.qdev_for_drives[0].type,
                         FLOPPY_DRIVE_TYPE_AUTO, qdev_prop_fdc_drive_type,
                         FloppyDriveType),

@@ -290,6 +290,7 @@ qtests_ppc = \
   (config_all_devices.has_key('CONFIG_CS4231A') ? ['cs4231a-test'] : []) +                  \
   (config_all_devices.has_key('CONFIG_SAM440EP') or                                          \
    config_all_devices.has_key('CONFIG_SAM460EX') ? ['ppc4xx-emac-test'] : []) +              \
+  (config_all_devices.has_key('CONFIG_BEBOX') ? ['mpc105-test'] : []) +                      \
   (config_all_devices.has_key('CONFIG_PEGASOS') ? ['mv643xx-eth-test'] : []) +              \
   (config_all_devices.has_key('CONFIG_MAC_NEWWORLD') and                                     \
    config_all_devices.has_key('CONFIG_ATI_VGA') ? ['mac99-agp-test'] : []) +                \

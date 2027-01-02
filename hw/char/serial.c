@@ -290,7 +290,6 @@ static void serial_thre_bh(void *opaque)
  * one character time later; and a received byte comes at most once a
  * character time. The character time follows the divisor the guest sets.
  */
-static void serial_xmit(SerialState *s);
 
 static void serial_tx_pace_cb(void *opaque)
 {

@@ -670,7 +670,7 @@ static void gen_mtfsfi(DisasContext *ctx)
 static void gen_qemu_ld32fs(DisasContext *ctx, TCGv_i64 dest, TCGv addr)
 {
     TCGv_i32 tmp = tcg_temp_new_i32();
-    tcg_gen_qemu_ld_i32(tmp, addr, ctx->mem_idx, DEF_MEMOP(MO_UL));
+    gen_ld_i32_munge(ctx, tmp, addr, DEF_MEMOP(MO_UL));
     gen_helper_todouble(dest, tmp);
 }
 
@@ -814,7 +814,7 @@ static void gen_qemu_st32fs(DisasContext *ctx, TCGv_i64 src, TCGv addr)
 {
     TCGv_i32 tmp = tcg_temp_new_i32();
     gen_helper_tosingle(tmp, src);
-    tcg_gen_qemu_st_i32(tmp, addr, ctx->mem_idx, DEF_MEMOP(MO_UL));
+    gen_st_i32_munge(ctx, tmp, addr, DEF_MEMOP(MO_UL));
 }
 
 /* stfdepx (external PID lfdx) */

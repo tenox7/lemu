@@ -180,7 +180,13 @@ static uint32_t hreg_compute_hflags_value(CPUPPCState *env)
             hflags |= 1 << HFLAGS_LE;
         }
     } else {
-        if (env->le_latch_present && !env->platform_le) {
+        /* On platforms with an LE latch that is present but NOT active
+         * (e.g. 40p with port 0x92), the data path stays big-endian
+         * even when MSR[LE] is set — the latch gates the data path.
+         * On MPC105 (PowerStack), the BIU munging handles endianness
+         * instead, so HFLAGS_DATA_BE must NOT be set there. */
+        if (env->le_latch_present && !env->platform_le &&
+            !env->platform_munge) {
             hflags |= 1 << HFLAGS_DATA_BE;
         }
         if (env->platform_le_governs_fetch) {
@@ -274,7 +280,17 @@ static uint32_t hreg_compute_hflags_value(CPUPPCState *env)
 
     hflags |= hreg_compute_pmu_hflags_value(env);
 
-    return hflags | (msr & msr_mask);
+    hflags |= msr & msr_mask;
+
+    /* 60x BIU address munging is active when the CPU runs little-endian
+     * on a platform whose bridge unmunges PCI/ROM accesses (MPC105).
+     * The translator munges every access in that case; the bridge
+     * unmunges on its side (keyed on PICR1_LE_MODE). */
+    if (env->platform_munge && (hflags & (1 << HFLAGS_LE))) {
+        hflags |= 1 << HFLAGS_MUNGE;
+    }
+
+    return hflags;
 }
 
 void hreg_compute_hflags(CPUPPCState *env)
@@ -359,6 +375,9 @@ int hreg_store_msr(CPUPPCState *env, target_ulong value, int alter_hv)
     /* PPE42 uses IR, DR and EP MSR bits for other purposes */
     if (likely(!(env->flags & POWERPC_FLAG_PPE42))) {
         if ((value ^ env->msr) & (R_MSR_IR_MASK | R_MSR_DR_MASK)) {
+            cpu_interrupt_exittb(cs);
+        }
+        if ((value ^ env->msr) & (1ULL << MSR_LE)) {
             cpu_interrupt_exittb(cs);
         }
         if (unlikely((value ^ env->msr) & R_MSR_EP_MASK)) {
@@ -940,6 +959,29 @@ void ppc_set_platform_le(CPUPPCState *env, bool le)
         env->platform_le_governs_fetch = governs;
         hreg_compute_hflags(env);
         ppc_fetch_order_switched(env, old_le);
+        /* The platform LE mode changed, which may affect the MPC105
+         * address translation (PICR1_LE_MODE, XIO_MODE).  Flush TBs
+         * so that they are re-translated with the correct memory map.
+         * This only fires when the LE state actually changes. */
+        queue_tb_flush(env_cpu(env));
+        cpu_interrupt_exittb(env_cpu(env));
+    }
+}
+
+/* HID0 write on 6xx CPUs (604, 603e, etc.): store the value and update
+ * the platform LE latch state.  This recomputes hflags, which may change
+ * HFLAGS_LE/HFLAGS_MUNGE.  The TB must be flushed so that subsequent
+ * load/store instructions use the correct endianness and munging. */
+void HELPER(store_hid0)(CPUPPCState *env, target_ulong val)
+{
+    env->spr[SPR_HID0] = (uint32_t)val;
+    /* Only update platform LE state on PowerStack (MPC105).  On other
+     * platforms (e.g. 40p with Raven), HID0 writes must not change
+     * platform_le_governs_fetch — doing so alters how HFLAGS_LE is
+     * computed in hreg_compute_hflags, changing the data path
+     * endianness and breaking framebuffer/graphics output. */
+    if (env_archcpu(env)->sdr1_zero_direct_map) {
+        ppc_set_platform_le(env, env->platform_le);
     }
 }
 

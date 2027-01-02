@@ -77,6 +77,8 @@
 #define KBD_CCMD_DISABLE_A20       0xDD
 /* HP vectra only ? */
 #define KBD_CCMD_ENABLE_A20        0xDF
+/* Read the test inputs (the keyboard and mouse clock and data lines) */
+#define KBD_CCMD_TEST_INPUTS       0xE0
 /* Pulse bits 3-0 of the output port P2. */
 #define KBD_CCMD_PULSE_BITS_3_0    0xF0
 /* Pulse bit 0 of the output port P2 = CPU reset. */
@@ -493,7 +495,15 @@ static void kbd_write_command(void *opaque, hwaddr addr,
         kbd_safe_update_irq(s);
         break;
     case KBD_CCMD_READ_INPORT:
-        kbd_queue(s, 0x80, 0);
+        kbd_queue(s, s->inport_reply, 0);
+        break;
+    case KBD_CCMD_TEST_INPUTS:
+        /*
+         * The test inputs read all clear on the PC87303's controller,
+         * which is what the PowerStack's firmware expects; boards whose
+         * controller reports line states set "test-inputs-reply".
+         */
+        kbd_queue(s, s->test_inputs_reply, 0);
         break;
     case KBD_CCMD_READ_OUTPORT:
         kbd_queue(s, s->outport, 0);
@@ -907,6 +917,7 @@ static const Property i8042_mmio_properties[] = {
                       KBD_MODE_KBD_INT | KBD_MODE_MOUSE_INT),
     DEFINE_PROP_BOOL("selftest-reset", MMIOKBDState, kbd.selftest_reset,
                      false),
+    DEFINE_PROP_UINT8("inport-reply", MMIOKBDState, kbd.inport_reply, 0x80),
     DEFINE_PROP_UINT32("size", MMIOKBDState, size, -1),
 };
 
@@ -1123,6 +1134,9 @@ static const Property i8042_properties[] = {
     DEFINE_PROP_BOOL("ctrl-reply-first", ISAKBDState,
                      kbd.ctrl_reply_first, false),
     DEFINE_PROP_BOOL("ibf-read", ISAKBDState, kbd.ibf_read, false),
+    DEFINE_PROP_UINT8("test-inputs-reply", ISAKBDState,
+                     kbd.test_inputs_reply, 0),
+    DEFINE_PROP_UINT8("inport-reply", ISAKBDState, kbd.inport_reply, 0x80),
     DEFINE_PROP_UINT32("kbd-reply-us", ISAKBDState, kbd.reply_us, 0),
     DEFINE_PROP_UINT8("reset-mode", ISAKBDState, kbd.reset_mode,
                       KBD_MODE_KBD_INT | KBD_MODE_MOUSE_INT),

@@ -868,10 +868,11 @@ enum {
     HFLAGS_DR = 4,   /* MSR_DR */
     HFLAGS_HR = 5,   /* computed from SPR_LPCR[HR] */
     HFLAGS_SPE = 6,  /* from MSR_SPE if cpu has SPE; avoid overlap w/ MSR_VR */
-    HFLAGS_DATA_BE = 7, /* data path is big-endian despite MSR_LE */
+    HFLAGS_MUNGE = 7, /* 60x BIU address munging active (MPC105 LE mode) */
     HFLAGS_TM = 8,   /* computed from MSR_TM */
     HFLAGS_BE = 9,   /* MSR_BE -- from elsewhere on embedded ppc */
     HFLAGS_SE = 10,  /* MSR_SE -- from elsewhere on embedded ppc */
+    HFLAGS_DATA_BE = 11, /* data path BE despite MSR_LE (latch present, LE inactive) */
     HFLAGS_FP = 13,  /* MSR_FP */
     HFLAGS_PR = 14,  /* MSR_PR */
     HFLAGS_PMCC0 = 15,  /* MMCR0 PMCC bit 0 */
@@ -1439,6 +1440,9 @@ struct CPUArchState {
     bool platform_le;
     bool platform_le_fetch;
     bool platform_le_governs_fetch;
+    /* The platform (MPC105) unmunges PCI/ROM accesses in LE mode, so the
+     * CPU's BIU address munging must be modelled in the translator. */
+    bool platform_munge;
     int fetch_shadow;
     bool fetch_shadow_le;
     /* Halt in the idle loop of the OS, see the gen_*_idle() functions */
@@ -1573,6 +1577,9 @@ struct ArchCPU {
     qemu_irq ext_int_ack;
     PPCHash64Options *hash64_opts;
     bool rtas_stopped_state;
+    /* PowerStack MPC105: when SDR1=0, pass addresses through without
+     * translation (instruction fetches clear A31, data passes through). */
+    bool sdr1_zero_direct_map;
 
     /* Those resources are used only during code translation */
     /* opcode handlers */
@@ -3154,7 +3161,13 @@ static inline bool ppc_interrupts_little_endian(const PowerPCCPU *cpu, bool hv)
     } else if (env->flags & POWERPC_FLAG_601) {
         /* The 601 has no MSR[ILE]: it is little-endian iff HID0[LM] is set */
         ile = !!(env->spr[SPR_HID0] & HID0_6XX_LE_MUNGE);
-    } else if (env->platform_le) {
+    } else if (cpu->sdr1_zero_direct_map ? env->platform_le_fetch
+                                         : env->platform_le) {
+        /*
+         * The PowerStack with the MPC105 requires platform_le_fetch;
+         * other platforms (e.g. 40p with Raven) use platform_le set
+         * via port 0x92.
+         */
         ile = true;
     } else if (pcc->lpcr_mask & LPCR_ILE) {
         ile = !!(env->spr[SPR_LPCR] & LPCR_ILE);
