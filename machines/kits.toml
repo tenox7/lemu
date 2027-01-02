@@ -588,6 +588,41 @@ run = "q800/macos753"
 url = "https://osarchive.dmtr.ru/os/macos/qemu/macos753q800-lemu.tar.lz"
 
 [[kit]]
+system = "Mac OS X"
+version = "10.0.4"
+machine = "Apple Power Mac G4"
+run = "mac99/macosx1004"
+url = "https://osarchive.dmtr.ru/os/osx/Virtual/macosx1004mac99-lemu.tar.lz"
+
+[[kit]]
+system = "Mac OS X"
+version = "10.1.5"
+machine = "Apple Power Mac G4"
+run = "mac99/macosx1015"
+url = "https://osarchive.dmtr.ru/os/osx/Virtual/macosx1015mac99-lemu.tar.lz"
+
+[[kit]]
+system = "Mac OS X"
+version = "10.2.8"
+machine = "Apple Power Mac G4"
+run = "mac99/macosx1028"
+url = "https://osarchive.dmtr.ru/os/osx/Virtual/macosx1028mac99-lemu.tar.lz"
+
+[[kit]]
+system = "Mac OS X"
+version = "10.3.9"
+machine = "Apple Power Mac G4"
+run = "mac99/macosx1039"
+url = "https://osarchive.dmtr.ru/os/osx/Virtual/macosx1039mac99-lemu.tar.lz"
+
+[[kit]]
+system = "Mac OS X"
+version = "10.4.11"
+machine = "Apple Power Mac G4"
+run = "mac99/macosx10411"
+url = "https://osarchive.dmtr.ru/os/osx/Virtual/macosx10411mac99-lemu.tar.lz"
+
+[[kit]]
 system = "MachTen"
 version = "2.3"
 machine = "Apple Quadra 800 (68040)"

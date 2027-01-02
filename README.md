@@ -81,6 +81,7 @@ open a pull request.
 | INTERACTIVE UNIX | PC AT (486) | [2.2](https://osarchive.dmtr.ru/os/interactiveunix/2.x/isc22x86-lemu.tar.lz), [3.0](https://osarchive.dmtr.ru/os/interactiveunix/3.x/isc30x86-lemu.tar.lz), [4.0](https://osarchive.dmtr.ru/os/interactiveunix/4.x/isc40x86-lemu.tar.lz), [4.1](https://osarchive.dmtr.ru/os/interactiveunix/4.x/isc41x86-lemu.tar.lz) |
 | IRIX | SGI Indy (MIPS) | [5.3](https://osarchive.dmtr.ru/os/irix/Virtual/indy-irix53-lemu.tar.lz), [6.5.22](https://osarchive.dmtr.ru/os/irix/Virtual/indy-irix65-lemu.tar.lz) |
 | Mac OS | Apple Quadra 800 (68040) | [7.5.3](https://osarchive.dmtr.ru/os/macos/qemu/macos753q800-lemu.tar.lz) |
+| Mac OS X | Apple Power Mac G4 | [10.0.4](https://osarchive.dmtr.ru/os/osx/Virtual/macosx1004mac99-lemu.tar.lz), [10.1.5](https://osarchive.dmtr.ru/os/osx/Virtual/macosx1015mac99-lemu.tar.lz), [10.2.8](https://osarchive.dmtr.ru/os/osx/Virtual/macosx1028mac99-lemu.tar.lz), [10.3.9](https://osarchive.dmtr.ru/os/osx/Virtual/macosx1039mac99-lemu.tar.lz), [10.4.11](https://osarchive.dmtr.ru/os/osx/Virtual/macosx10411mac99-lemu.tar.lz) |
 | MachTen | Apple Quadra 800 (68040) | [2.3](https://osarchive.dmtr.ru/os/machten/Virtual/machten23q800-lemu.tar.lz) |
 | MachTen | Apple Power Mac G4 | [4.1.4](https://osarchive.dmtr.ru/os/machten/Virtual/machten414mac99-lemu.tar.lz) |
 | MacMinix | Apple Quadra 800 (68040) | [1.5](https://osarchive.dmtr.ru/os/minix/mac/macminix15q800-lemu.tar.lz) |
