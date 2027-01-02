@@ -11,7 +11,7 @@ esac
 # Apple's Rhapsody Developer Release 1 for Intel on a PC: Pentium II, 128 MB, a Diamond
 # Stealth 64 VRAM (S3 Vision964, 1280x1024 in 16 bit colour), an IDE disk and CD drive,
 # an Intel PRO/100B and a Sound Blaster 16.
-# 128 MB: with 256 MB this system stops with a panic.
+# 128 MB: with 256 MB this system starts, but its screen stays black.
 # The CD drive is on the second IDE channel: with the disk and the CD on one channel the
 # installer of this release hangs at its end.
 # chip-model=on: its network driver uses the card's flexible receive buffers; without it
