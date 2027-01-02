@@ -8921,6 +8921,8 @@ static void test_bridge(void)
     g_assert_cmpstr(qdict_get_str(qdict_get_qdict(result, "serverInfo"),
                                   "name"), ==, "lemu");
     g_assert(strstr(qdict_get_str(result, "instructions"), "screenshot"));
+    /* Claude Code drops what comes after 4096 bytes */
+    g_assert_cmpint(strlen(qdict_get_str(result, "instructions")), <=, 4096);
 }
 
 /* The bridge as a child, for calls that take a while */

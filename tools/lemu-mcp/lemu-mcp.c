@@ -54,6 +54,9 @@ static const char bridge_instructions[] =
     "- After you start a VM from a shell, call vm-wait instead of a sleep"
     " loop. After a guest shutdown, vm-wait until gone before you copy its"
     " disk.\n";
+/* mcp_instructions leaves this much room */
+QEMU_BUILD_BUG_MSG(sizeof(bridge_instructions) > 352,
+                   "Claude Code drops what comes after 4096 bytes");
 
 static const char vm_list_tool[] =
     "{\"name\":\"vm-list\","
