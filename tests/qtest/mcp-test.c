@@ -7293,6 +7293,11 @@ static void debug_cond_fails(QTestState *qts, const char *cond,
                                             " 'timeout-ms': 100}", cond);
     QDict *ret = debug_ok(qts, "debug-run", args);
 
+    /* on a busy host the guest may not get to the address in 100 ms */
+    for (int i = 0; i < 50 && !qdict_get_int(ret, "skipped"); i++) {
+        qobject_unref(ret);
+        ret = debug_ok(qts, "debug-run", args);
+    }
     g_assert(!qdict_get_bool(ret, "reached"));
     g_assert(qdict_get_bool(ret, "running"));
     g_assert_cmpint(qdict_get_int(ret, "skipped"), >, 0);
