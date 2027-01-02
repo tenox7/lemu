@@ -1024,7 +1024,7 @@ static void powerstack_machine_init(MachineClass *mc)
          * and PCI interrupts are level-sensitive — edge triggering loses
          * interrupts and forces the driver to poll. */
         { "isa-i8259-pic", "level-irqs", "0x8a00" },
-        /* The PowerStack PC87303 FDC has the National mode command 0x01 */
+        /* The PC87303 FDC has the National mode command 0x01 */
         { TYPE_ISA_FDC, "mode-command", "on" },
         /* The POSTLOOP-select input is pulled high on the PowerStack. */
         { "i8042", "inport-reply", "0xa0" },

@@ -45,6 +45,7 @@
 #include "system/qtest.h"
 #include "system/system.h"
 #include "qapi/error.h"
+#include "hw/block/fdc.h"
 #include "hw/core/boards.h"
 #include "hw/core/cpu.h"
 #include "hw/core/irq.h"
@@ -471,6 +472,11 @@ static void mvme1600_machine_class_init(ObjectClass *oc, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
 
+    static GlobalProperty compat[] = {
+        /* The PC87303 FDC has the National mode command 0x01 */
+        { TYPE_ISA_FDC, "mode-command", "on" },
+    };
+
     mc->desc = "Motorola MVME160x board";
     mc->init = mvmeppc_init;
     mc->max_cpus = 1;
@@ -481,6 +487,7 @@ static void mvme1600_machine_class_init(ObjectClass *oc, const void *data)
     mc->default_cpu_type = POWERPC_CPU_TYPE_NAME("604");
     mc->default_display = "cirrus";
     mc->default_nic = "tulip";
+    compat_props_add(mc->compat_props, compat, G_N_ELEMENTS(compat));
 }
 
 static const TypeInfo mvmeppc_machine_info = {
