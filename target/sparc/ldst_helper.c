@@ -1880,7 +1880,7 @@ uint64_t HELPER(ld_asi)(CPUSPARCState *env, target_ulong addr,
         ret = env->ivec_out_status;
         break;
     case ASI_INTR_RECEIVE: /* Interrupt data receive */
-        ret = env->ivec_status;
+        ret = qatomic_load_acquire(&env->ivec_status); /* then the data */
         break;
     case ASI_INTR_R: /* Incoming interrupt vector, RO */
         switch (addr & 0x7f) {

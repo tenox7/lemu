@@ -365,7 +365,7 @@ qtests_sparc64 = \
    'sun4u-sunmouse-test',
    'sun4u-hme-rom-test',
    'sun4u-sunhme-mac-test'] + \
-  (config_all_devices.has_key('CONFIG_ULTRA2') ? ['ultra2-test'] : []) + \
+  (config_all_devices.has_key('CONFIG_ULTRA2') ? ['ultra2-test', 'ultra2-ivec-test'] : []) + \
   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
 

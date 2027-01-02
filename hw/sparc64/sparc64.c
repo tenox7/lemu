@@ -66,10 +66,11 @@ void sparc64_cpu_set_ivec_irq(void *opaque, int irq, int level)
             cs = CPU(cpu);
             cs->halted = 0;
             env->interrupt_index = TT_IVEC;
-            env->ivec_status |= 0x20;
             env->ivec_data[0] = level > 1 ? level : (0x1f << 6) | irq;
             env->ivec_data[1] = 0;
             env->ivec_data[2] = 0;
+            /* the CPU reads them without the lock: BUSY after the data */
+            qatomic_store_release(&env->ivec_status, env->ivec_status | 0x20);
             cpu_interrupt(cs, CPU_INTERRUPT_HARD);
         }
     } else {
@@ -106,10 +107,11 @@ bool sparc64_cpu_send_ivec(SPARCCPU *cpu, uint64_t data0, uint64_t data1,
     trace_sparc64_cpu_ivec_raise_irq(data0);
     cs->halted = 0;
     env->interrupt_index = TT_IVEC;
-    env->ivec_status |= 0x20;
     env->ivec_data[0] = data0;
     env->ivec_data[1] = data1;
     env->ivec_data[2] = data2;
+    /* the CPU may be polling, without the lock: BUSY comes after the data */
+    qatomic_store_release(&env->ivec_status, env->ivec_status | 0x20);
     cpu_interrupt(cs, CPU_INTERRUPT_HARD);
     return true;
 }
@@ -248,6 +250,9 @@ void sparc64_cpu_reset_at(SPARCCPU *cpu, uint64_t pc)
     env->ivec_status = 0;
     memset(env->ivec_data, 0, sizeof(env->ivec_data));
     env->ivec_queued = 0;
+    memset(env->ivec_out, 0, sizeof(env->ivec_out));
+    env->ivec_out_status = 0;
+    env->ivec_out_since = 0;
 
     env->pc = pc;
     env->npc = pc + 4;
