@@ -3604,6 +3604,11 @@ static void s3_trio_realize(PCIDevice *dev, Error **errp)
     s->vga.cursor_state = s3_cursor_state;
 
     isa_register_portio_list(NULL, &s->portio, 0, s3_trio_portio_list, s, "s3_trio");
+    if (vbe_ports && s3_is_vision964(s)) {
+        /* Its video BIOS sets the VESA modes through these ports. */
+        isa_register_portio_list(NULL, &s->vga.vbe_port_list, 0x1ce, vbe_ports,
+                                 &s->vga, "vbe");
+    }
 
     /* setup PCI */
     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_MEM_PREFETCH, &s->vga.vram);
@@ -3655,12 +3660,13 @@ static void s3_v964_class_init(ObjectClass *klass, const void *data)
     S3TrioClass *sc = S3_TRIO_CLASS(klass);
 
     /*
-     * Modelled on the Diamond Stealth 64 VRAM.  QEMU's own VGA BIOS is
-     * enough for text and plain VGA modes, so no ROM of a real board is
-     * needed by systems whose driver sets the other modes itself.
+     * Modelled on the Diamond Stealth 64 VRAM.  QEMU's own VGA BIOS does
+     * the text, VGA and VESA modes, so no ROM of a real board is needed.
+     * This build of it writes no debug output: Rhapsody's driver runs the
+     * BIOS in an emulator that stops at a port it does not know.
      */
     k->device_id = PCI_DEVICE_ID_S3_VISION964;
-    k->romfile = "vgabios-stdvga.bin";
+    k->romfile = "vgabios-s3v964.bin";
     dc->desc = "S3 Vision964 VGA with Bt485";
     sc->vision964 = true;
 }

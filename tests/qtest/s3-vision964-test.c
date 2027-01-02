@@ -62,6 +62,18 @@ static void test_id(void)
     qtest_end();
 }
 
+/* The video BIOS sets the VESA modes through the Bochs VBE ports. */
+static void test_vbe(void)
+{
+    start("-machine pc -vga s3vision");
+    outw(0x1ce, 0);
+    g_assert_cmphex(inw(0x1cf) & 0xfff0, ==, 0xb0c0);
+    outw(0x1ce, 1);
+    outw(0x1cf, 1280);
+    g_assert_cmpuint(inw(0x1cf), ==, 1280);
+    qtest_end();
+}
+
 static void test_commands(void)
 {
     start("-machine pc -vga s3vision");
@@ -110,6 +122,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/s3-vision964/id", test_id);
+    qtest_add_func("/s3-vision964/vbe", test_vbe);
     qtest_add_func("/s3-vision964/bt485/commands", test_commands);
     qtest_add_func("/s3-vision964/bt485/cursor", test_cursor);
     return g_test_run();

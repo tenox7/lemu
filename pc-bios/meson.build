@@ -41,6 +41,7 @@ blobs = [
   'vgabios-ramfb.bin',
   'vgabios-bochs-display.bin',
   'vgabios-ati.bin',
+  'vgabios-s3v964.bin',
   'openbios-sparc32',
   'openbios-sparc64',
   'ultra2-obp-3.25.bin',
