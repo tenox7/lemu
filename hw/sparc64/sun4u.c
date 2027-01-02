@@ -61,6 +61,7 @@
 #include "hw/ide/pci.h"
 #include "hw/core/loader.h"
 #include "hw/core/fw-path-provider.h"
+#include "hw/audio/cs4231-ebus.h"
 #include "elf.h"
 #include "trace.h"
 #include "qom/object.h"
@@ -86,6 +87,12 @@
 #define FW_CFG_SPARC64_DEPTH (FW_CFG_ARCH_LOCAL + 0x02)
 /* 1: a Sun keyboard and mouse on the ebus, see ebus_su_input() (LEMU) */
 #define FW_CFG_SPARC64_SUN_KEYBOARD (FW_CFG_ARCH_LOCAL + 0x03)
+/* 1: the Ultra 5/10's CS4231 on the ebus, with an audiodev */
+#define FW_CFG_SPARC64_AUDIO (FW_CFG_ARCH_LOCAL + 0x04)
+
+/* the sabre's INOs of the CS4231's capture and playback DMA engines */
+#define OBIO_AUDIO_CAPTURE_IRQ 0x23
+#define OBIO_AUDIO_PLAY_IRQ    0x24
 
 #define IVEC_MAX             0x40
 
@@ -145,6 +152,7 @@ const char *fw_cfg_arch_key_name(uint16_t key)
         {FW_CFG_SPARC64_HEIGHT, "height"},
         {FW_CFG_SPARC64_DEPTH, "depth"},
         {FW_CFG_SPARC64_SUN_KEYBOARD, "sun-keyboard"},
+        {FW_CFG_SPARC64_AUDIO, "audio"},
     };
 
     for (size_t i = 0; i < ARRAY_SIZE(fw_cfg_arch_wellknown_keys); i++) {
@@ -593,8 +601,10 @@ static const MemoryRegionOps pc87332_ops = {
  * wrote. The device's interrupt shows in INT_PEND, and goes on to the
  * sabre only with INT_EN: the floppy's (INO 0x27) does so here, so a
  * controller reset with the engine's interrupt off no longer reaches
- * Solaris ("pcipsy0: spurious interrupt from ino 0x27"). The engines move
- * no data: no floppy or parallel transfers, and no audio.
+ * Solaris ("pcipsy0: spurious interrupt from ino 0x27"). These engines move
+ * no data: no floppy or parallel transfers. With an audiodev the CS4231's
+ * engines in hw/audio/cs4231-ebus.c lie over the playback and record ones
+ * and move its samples.
  */
 #define EBDMA_CSR_INT_PEND  0x00000001
 #define EBDMA_CSR_ERR_PEND  0x00000002
@@ -1574,6 +1584,52 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
                                     sysbus_mmio_get_region(s, 0));
     }
     nvram = NVRAM(dev);
+
+    /*
+     * Sound, with an audiodev: the Ultra 5/10's CS4231 and its two ebus DMA
+     * engines. Under OpenBoot where its node SUNW,CS4231@14,200000 says;
+     * under OpenBIOS, whose ebus is the PCI I/O space, at 0x7000 (OpenBIOS
+     * gives the node from fw_cfg). The interrupts are the node's 1 and 2.
+     */
+    if (machine->audiodev) {
+        dev = qdev_new(TYPE_CS4231_EBUS);
+        object_property_add_child(OBJECT(machine), "cs4231", OBJECT(dev));
+        qdev_prop_set_string(dev, "audiodev", machine->audiodev);
+        object_property_set_link(OBJECT(dev), "pci-dev", OBJECT(ebus),
+                                 &error_abort);
+        s = SYS_BUS_DEVICE(dev);
+        sysbus_realize_and_unref(s, &error_fatal);
+        if (obp) {
+            MemoryRegion *bar1 = &EBUS(ebus)->bar1;
+
+            memory_region_add_subregion(bar1, 0x200000,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CODEC));
+            /* over the engines in ebus_dma_ops */
+            memory_region_add_subregion_overlap(bar1, 0x702000,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_PDMA), 1);
+            memory_region_add_subregion_overlap(bar1, 0x704000,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CDMA), 1);
+            memory_region_add_subregion(bar1, 0x722000,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_AUXIO));
+        } else {
+            MemoryRegion *io = pci_address_space_io(ebus);
+
+            memory_region_add_subregion(io, 0x7000,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CODEC));
+            memory_region_add_subregion(io, 0x7100,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_PDMA));
+            memory_region_add_subregion(io, 0x7110,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_CDMA));
+            memory_region_add_subregion(io, 0x7120,
+                sysbus_mmio_get_region(s, CS4231_EBUS_MMIO_AUXIO));
+        }
+        sysbus_connect_irq(s, CS4231_EBUS_IRQ_CAPTURE,
+            qdev_get_gpio_in_named(DEVICE(sabre), "pbm-irq",
+                                   OBIO_AUDIO_CAPTURE_IRQ));
+        sysbus_connect_irq(s, CS4231_EBUS_IRQ_PLAY,
+            qdev_get_gpio_in_named(DEVICE(sabre), "pbm-irq",
+                                   OBIO_AUDIO_PLAY_IRQ));
+    }
  
     if (!graphic_width) {
         graphic_width = 1024;
@@ -1669,6 +1725,7 @@ static void sun4uv_init(MemoryRegion *address_space_mem,
     fw_cfg_add_i16(fw_cfg, FW_CFG_SPARC64_DEPTH, graphic_depth);
     fw_cfg_add_i16(fw_cfg, FW_CFG_SPARC64_SUN_KEYBOARD, sun4u_sun_keyboard);
     fw_cfg_build_hwcap_list(fw_cfg, cpu);
+    fw_cfg_add_i16(fw_cfg, FW_CFG_SPARC64_AUDIO, machine->audiodev != NULL);
 
     qemu_register_boot_set(fw_cfg_boot_set, fw_cfg);
 
@@ -1792,6 +1849,9 @@ static void sun4u_class_init(ObjectClass *oc, const void *data)
         "Halt the CPU while a known guest kernel (NetBSD, OpenBSD, Solaris, "
         "illumos, Linux 3.2 and later) is idle, instead of spinning "
         "(default: on)");
+
+    /* the Ultra 5/10's CS4231, see sun4uv_init() */
+    machine_add_audiodev_property(mc);
 
     object_class_property_add_bool(oc, "sun-keyboard", sun4u_get_sun_keyboard,
                                    sun4u_set_sun_keyboard);

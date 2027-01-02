@@ -52,6 +52,11 @@ config CS4231
 config HARMONY
     bool
 
+config CS4231_EBUS
+    bool
+    depends on PCI
+    select CS4231
+
 config SUN_DBRI
     bool
 

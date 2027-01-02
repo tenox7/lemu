@@ -33,9 +33,13 @@
 #define CS4231_FIFO     16384           /* bytes: > 50 ms at 48 kHz stereo */
 #define CS4231_DREGS    32
 #define CS4231_DRAIN_NS (200 * SCALE_MS) /* well past the 50 ms taken ahead */
+/* how late a timer the host ran late may be and still be made up for */
+#define CS4231_LATE_NS  (2 * SCALE_MS)
 #define CS4231_CAP_TICK_NS (10 * SCALE_MS) /* the capture clock's tick */
 #define CS4231_CAP_STEPS   10              /* DMA writes a tick */
-#define CS4231_CAP_BLOCK   2048            /* bytes: > a tick at 48 kHz */
+#define CS4231_CAP_BLOCK   8192            /* bytes: > four ticks at 48 kHz */
+#define CS4231_MIX_RING    4096            /* stereo frames: 85 ms at 48 kHz */
+#define CS4231_MIX_CHUNK   256             /* stereo frames mixed at once */
 
 /* The codec's own registers, as offset / 4 */
 #define CS4231_IAR      0       /* index */
@@ -47,9 +51,18 @@
 /* Indirect registers */
 #define CS4231_LDAC     6       /* left DAC output: mute, attenuation */
 #define CS4231_RDAC     7       /* right DAC output */
+#define CS4231_LADC     0       /* left ADC input: source, gain */
+#define CS4231_RADC     1       /* right ADC input */
+#define CS4231_LAUX1    2       /* left AUX1 input to the mixer */
+#define CS4231_RAUX1    3       /* right AUX1 input */
+#define CS4231_LAUX2    4       /* left AUX2 input */
+#define CS4231_RAUX2    5       /* right AUX2 input */
 #define CS4231_PFMT     8       /* playback format and rate */
 #define CS4231_ICONF    9       /* interface configuration */
 #define CS4231_MODE     12      /* mode and ID */
+#define CS4231_LOOPBACK 13      /* digital mix: LBA attenuation, LBE */
+#define CS4231_LLINE    18      /* left LINE input to the mixer */
+#define CS4231_RLINE    19      /* right LINE input */
 #define CS4231_IRQSTAT  24      /* alternate feature status: PI, CI, TI */
 #define CS4231_CFMT     28      /* capture format (mode 2) */
 
@@ -103,6 +116,8 @@ struct CS4231Codec {
     int play_channels;
     int play_freq;
     bool play_running;      /* since play_start, without a gap */
+    bool play_resumed;      /* play_start is fixed before the first take */
+    bool play_follows;      /* ... where what was played before ended */
     int64_t play_start;     /* QEMU_CLOCK_VIRTUAL ns */
     uint64_t play_units;    /* taken since play_start */
     int64_t play_drain;     /* the voice stays on until then */
@@ -119,8 +134,22 @@ struct CS4231Codec {
     int cap_step;           /* of the tick's CS4231_CAP_STEPS */
     uint32_t cap_len;       /* bytes recorded in this tick */
     uint32_t cap_done;      /* of them given to the DMA engine */
+    bool cap_mixed;         /* it records the mixer's output */
     uint8_t cap_block[CS4231_CAP_BLOCK];
     QEMUTimer *cap_timer;   /* the capture clock */
+    uint32_t in_vcfg;       /* the voice_in's channels and rate */
+    /* the output mixer, while the codec mixes its output itself */
+    bool mix;
+    int64_t mix_start;      /* QEMU_CLOCK_VIRTUAL ns of mixed frame 0 */
+    uint64_t mix_frames;    /* mixed since mix_start */
+    int16_t mix_prev[2];    /* the last mixed frame: the ADC's loopback */
+    uint32_t in_len;        /* frames in in_ring */
+    uint32_t adc_len;       /* frames in adc_ring */
+    int64_t adc_at;         /* QEMU_CLOCK_VIRTUAL ns of the last put there */
+    uint32_t pend_len;      /* frames in pend */
+    int16_t in_ring[CS4231_MIX_RING * 2];   /* the audiodev's input */
+    int16_t adc_ring[CS4231_MIX_RING * 2];  /* the ADC's, for capture */
+    int16_t pend[CS4231_MIX_CHUNK * 2];     /* mixed, not yet taken */
 };
 
 void cs4231_codec_init(CS4231Codec *c, const CS4231CodecOps *ops,
@@ -146,6 +175,14 @@ void cs4231_codec_capture_run(CS4231Codec *c, bool on);
 void cs4231_codec_play_run(CS4231Codec *c, bool run, int64_t now);
 /* Playback stopped: let the audiodev play what was taken ahead */
 void cs4231_codec_play_stopped(CS4231Codec *c, int64_t now);
+/*
+ * The DMA engine has a buffer for the codec that ran dry: it plays from
+ * start on (now, or a little before; not before the end of what the codec
+ * played last), whenever the engine takes it. Returns when len guest
+ * bytes of it have been played.
+ */
+int64_t cs4231_codec_play_resume(CS4231Codec *c, int64_t start,
+                                 uint32_t len);
 /* Units the DMA engine may take now: up to 50 ms ahead of the codec */
 uint64_t cs4231_codec_play_budget(CS4231Codec *c, int64_t now);
 /* Guest bytes and FIFO bytes per unit */
@@ -162,5 +199,7 @@ void cs4231_codec_play_drop(CS4231Codec *c, int64_t now);
 
 /* Migration: the registers are loaded, the voice is opened again */
 void cs4231_codec_post_load(CS4231Codec *c);
+/* Before it, for a state from before the mixer: its inputs stay off */
+void cs4231_codec_mute_old_inputs(CS4231Codec *c);
 
 #endif

@@ -23,6 +23,7 @@ config SUN4U
     select PCKBD
     select SIMBA
     select CHRP_NVRAM
+    select CS4231_EBUS
 
 config NIAGARA
     bool

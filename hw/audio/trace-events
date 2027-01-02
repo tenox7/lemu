@@ -16,6 +16,18 @@ cs4231_capture_dma_error(uint32_t va, uint32_t count) "capture buffer unwritable
 cs4231_capture_format(int freq, int channels, int fmt) "capture %d Hz, %d channels, format %d"
 cs4231_capture_silence(uint32_t got, uint32_t frames) "capture input had %u frames, %u filled with silence"
 cs4231_capture_input(const char *lsrc, unsigned lgain, unsigned lboost, const char *rsrc, unsigned rgain, unsigned rboost) "input left %s gain %u boost %u dB, right %s gain %u boost %u dB"
+cs4231_mix(int on) "the codec mixes its output: %d"
+cs4231_mixer_input(const char *input, unsigned lmute, unsigned lgain, unsigned rmute, unsigned rgain) "mixer %s left mute %u gain %u, right mute %u gain %u"
+cs4231_loopback(unsigned on, unsigned atten) "digital loopback %u attenuation %u"
+cs4231_mix_input_drop(uint32_t frames) "input %u frames ahead of the mixer dropped"
+
+# cs4231-ebus.c
+cs4231_ebus_dma_read(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64": 0x%08x"
+cs4231_ebus_dma_write(int n, uint64_t reg, uint32_t val) "engine %d reg 0x%"PRIx64" <- 0x%08x"
+cs4231_ebus_load(int n, int next, uint32_t addr, uint32_t count) "engine %d next %d: 0x%08x, %u bytes"
+cs4231_ebus_tc(int n, uint32_t addr, uint32_t count) "engine %d TC, buffer end 0x%08x, %u left"
+cs4231_ebus_resume(uint32_t addr, uint32_t count, int64_t late) "playback resumes at 0x%08x, %u bytes, its TC %" PRId64 " ns late"
+cs4231_play_late(int64_t ns) "playback samples taken %" PRId64 " ns after their time"
 
 # es1370.c
 es1370_frame_address_rd(int ch, uint32_t addr) "ch=%d addr=0x%08x"

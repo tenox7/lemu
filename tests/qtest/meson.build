@@ -347,6 +347,10 @@ qtests_sparc = ['prom-env-test', 'm48t59-test', 'boot-serial-test',
                 'sun4m-cg6-test'] + \
   qtests_filter
 
+if dbus_display and host_os != 'windows'
+  qtests_sparc += ['sun4m-cs4231-record-test']
+endif
+
 qtests_sparc64 = \
   (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-test'] : []) +            \
   qtests_filter + \
@@ -364,7 +368,8 @@ qtests_sparc64 = \
    'sun4u-wintrap-test',
    'sun4u-sunmouse-test',
    'sun4u-hme-rom-test',
-   'sun4u-sunhme-mac-test'] + \
+   'sun4u-sunhme-mac-test',
+   'sun4u-cs4231-test'] + \
   (config_all_devices.has_key('CONFIG_ULTRA2') ? ['ultra2-test', 'ultra2-ivec-test'] : []) + \
   (host_os != 'windows' ? ['sun4u-sunhme-reset-test', 'sun4u-sab82532-test'] : []) + \
   (config_all_devices.has_key('CONFIG_SUN4V_LDOM') and host_os != 'windows' ? ['sun4v-ldom-test'] : [])
@@ -631,6 +636,7 @@ endif
 
 if dbus_display
   qtests += {'dbus-display-test': [dbus_display1, gio]}
+  qtests += {'sun4m-cs4231-record-test': [dbus_display1, gio]}
 endif
 
 qtest_executables = {}
