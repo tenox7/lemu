@@ -22,6 +22,11 @@
  * FIFO holds: with a whole pasted line there at once it lost all but the
  * first character. The transmitter is not paced.
  *
+ * A byte that comes at the wrong moment gives TIME next to the TCD or RPF of
+ * a block. Solaris takes the block, and loses input if TIME is not there.
+ * Linux leaves the block alone and answers TIME with RFRD: a RFRD for a block
+ * not yet freed gives its interrupt again.
+ *
  * A masked interrupt is held, not lost: unless VIS is set in IPC, ISR0
  * and ISR1 show only the unmasked bits and a read clears only those, and
  * a held bit interrupts when its mask bit is cleared. NetBSD's and
@@ -225,6 +230,8 @@ static void sab82532_rx_update(SAB82532Channel *c)
     }
     if (c->rcount >= thr) {
         c->rblock = thr;
+        /* FreeBSD reads the count for a RPF too */
+        c->rbcl = thr;
         c->isr0 |= ISR0_RPF;
     } else if (c->rcount && !c->rtime) {
         c->rtime = true;
@@ -246,6 +253,7 @@ static void sab82532_command(SAB82532State *s, int n, uint8_t cmd)
 
         memmove(c->rfifo, c->rfifo + done, c->rcount - done);
         c->rcount -= done;
+        c->isr0 &= ~(ISR0_TCD | ISR0_RPF);
         c->rblock = 0;
         c->rread = 0;
         c->rtime = false;
@@ -257,6 +265,9 @@ static void sab82532_command(SAB82532State *s, int n, uint8_t cmd)
         c->rblock = c->rcount;
         c->rbcl = c->rcount;
         c->isr0 |= ISR0_TCD;
+    } else if ((cmd & CMDR_RFRD) && c->rblock) {
+        /* only a block of RPF is as long as the threshold */
+        c->isr0 |= c->rblock == sab82532_rx_threshold(c) ? ISR0_RPF : ISR0_TCD;
     }
     if (cmd & CMDR_XRES) {
         sab82532_tx_reset(c);

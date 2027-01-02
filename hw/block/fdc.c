@@ -1140,6 +1140,22 @@ static const VMStateDescription vmstate_fdc_strict_pio = {
     }
 };
 
+static bool fdc_seek_unit_needed(void *opaque)
+{
+    return ((FDCtrl *)opaque)->four_units;
+}
+
+static const VMStateDescription vmstate_fdc_seek_unit = {
+    .name = "fdc/seek_unit",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = fdc_seek_unit_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT8(seek_unit, FDCtrl),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 const VMStateDescription vmstate_fdc = {
     .name = "fdc",
     .version_id = 2,
@@ -1186,6 +1202,7 @@ const VMStateDescription vmstate_fdc = {
         &vmstate_fdc_overrun_timer,
         &vmstate_fdc_phase,
         &vmstate_fdc_strict_pio,
+        &vmstate_fdc_seek_unit,
         NULL
     }
 };
@@ -2364,6 +2381,7 @@ static void fdctrl_handle_recalibrate(FDCtrl *fdctrl, int direction)
     FDrive *cur_drv;
 
     SET_CUR_DRV(fdctrl, fdctrl->fifo[1] & FD_DOR_SELMASK);
+    fdctrl->seek_unit = fdctrl->fifo[1] & 3;
     cur_drv = get_cur_drv(fdctrl);
     fd_recalibrate(cur_drv);
     fdctrl_to_command_phase(fdctrl);
@@ -2392,7 +2410,8 @@ static void fdctrl_handle_sense_interrupt_status(FDCtrl *fdctrl, int direction)
     } else {
         fdctrl->fifo[0] =
                 (fdctrl->status0 & ~(FD_SR0_HEAD | FD_SR0_DS1 | FD_SR0_DS0))
-                | GET_CUR_DRV(fdctrl);
+                | (fdctrl->four_units ? fdctrl->seek_unit :
+                                        GET_CUR_DRV(fdctrl));
     }
 
     fdctrl->fifo[1] = cur_drv->track;
@@ -2406,6 +2425,7 @@ static void fdctrl_handle_seek(FDCtrl *fdctrl, int direction)
     FDrive *cur_drv;
 
     SET_CUR_DRV(fdctrl, fdctrl->fifo[1] & FD_DOR_SELMASK);
+    fdctrl->seek_unit = fdctrl->fifo[1] & 3;
     cur_drv = get_cur_drv(fdctrl);
     fdctrl_to_command_phase(fdctrl);
     /* The seek command just sends step pulses to the drive and doesn't care if

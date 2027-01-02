@@ -17,6 +17,11 @@
  * A BREAK on the chardev (telnet's BRK here) gives BRK and BRKT, which
  * NetBSD takes as its console's magic (into ddb) and Solaris as Stop-A.
  *
+ * A byte that arrives between the read of TIME and the RFRD command gives
+ * TIME again, next to the TCD of that command. Linux answers TIME with
+ * another RFRD and leaves the block alone: it must get TCD again, or no
+ * input comes any more.
+ *
  * The receiver takes one character per character time at the programmed
  * rate. NetBSD's polled console takes one character and frees all that the
  * FIFO holds, so a line that arrived at once lost the rest.
@@ -62,6 +67,9 @@
 #define IPC_VIS         0x80
 #define IPC_ICPL        0x01
 #define ISR0_TCD        0x80
+#define ISR0_TIME       0x40
+#define ISR0_RPF        0x01
+#define RFC_RFTH_32     0x0c
 #define ISR1_BRK        0x80
 #define ISR1_BRKT       0x40
 #define ISR1_ALLS       0x20
@@ -242,6 +250,68 @@ static void test_break(void)
     teardown(qts);
 }
 
+static void wait_irq(QTestState *qts)
+{
+    int i;
+
+    for (i = 0; i < 500 && !irq(qts); i++) {
+        g_usleep(10000);
+        qtest_clock_step(qts, 1000000);
+    }
+    g_assert_true(irq(qts));
+}
+
+/* Linux' way with TIME next to a block: RFRD gives the block again */
+static void test_late_byte(void)
+{
+    static const char more[] = "0123456789abcdef0123456789abcdef";
+    QTestState *qts = setup();
+    int fd, i;
+
+    qtest_writeb(qts, RFC, RFC_RFTH_32);
+    qtest_writeb(qts, ISR0, (uint8_t)~(ISR0_TCD | ISR0_TIME | ISR0_RPF));
+    fd = unix_connect(sock_path, &error_abort);
+    g_assert_cmpint(fd, >=, 0);
+
+    g_assert_cmpint(write(fd, "a", 1), ==, 1);
+    wait_irq(qts);
+    g_assert_cmphex(qtest_readb(qts, ISR0), ==, ISR0_TIME);
+    g_assert_cmpint(write(fd, "b", 1), ==, 1);
+    wait_irq(qts);
+    qtest_writeb(qts, CMDR, CMDR_RFRD);
+    g_assert_cmphex(qtest_readb(qts, ISR0), ==, ISR0_TCD | ISR0_TIME);
+    g_assert_false(irq(qts));
+    qtest_writeb(qts, CMDR, CMDR_RFRD);
+    g_assert_cmphex(qtest_readb(qts, ISR0), ==, ISR0_TCD);
+    g_assert_cmpint(qtest_readb(qts, RBCL), ==, 2);
+    g_assert_cmpint(qtest_readb(qts, XFIFO), ==, 'a');
+    g_assert_cmpint(qtest_readb(qts, XFIFO), ==, 'b');
+    qtest_writeb(qts, CMDR, CMDR_RMC);
+    g_assert_false(irq(qts));
+
+    /* the same when the threshold is reached with a timeout pending */
+    g_assert_cmpint(write(fd, "c", 1), ==, 1);
+    wait_irq(qts);
+    g_assert_cmpint(write(fd, more, 31), ==, 31);
+    /* a character takes 1.04 ms at 9600 baud */
+    for (i = 0; i < 100; i++) {
+        g_usleep(10000);
+        qtest_clock_step(qts, 1100000);
+    }
+    g_assert_cmphex(qtest_readb(qts, ISR0), ==, ISR0_RPF | ISR0_TIME);
+    qtest_writeb(qts, CMDR, CMDR_RFRD);
+    g_assert_cmphex(qtest_readb(qts, ISR0), ==, ISR0_RPF);
+    /* FreeBSD goes by this count, which was still that of the last block */
+    g_assert_cmpint(qtest_readb(qts, RBCL), ==, 32);
+
+    /* a RFRD before the block is freed leaves nothing behind */
+    qtest_writeb(qts, CMDR, CMDR_RFRD);
+    qtest_writeb(qts, CMDR, CMDR_RMC);
+    g_assert_cmphex(qtest_readb(qts, ISR0), ==, 0);
+    close(fd);
+    teardown(qts);
+}
+
 /* Let the main loop see the socket, with the virtual clock standing still */
 static bool rx_ready(QTestState *qts, bool want)
 {
@@ -404,6 +474,7 @@ int main(int argc, char **argv)
     qtest_add_func("sun4u-sab82532/held-xpr", test_held_xpr);
     qtest_add_func("sun4u-sab82532/vis", test_vis);
     qtest_add_func("sun4u-sab82532/break", test_break);
+    qtest_add_func("sun4u-sab82532/late-byte", test_late_byte);
     qtest_add_func("sun4u-sab82532/rx-pace", test_rx_pace);
     qtest_add_func("sun4u-sab82532/rx-pace-migrate", test_rx_pace_migrate);
 
