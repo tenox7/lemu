@@ -18,6 +18,7 @@ esac
 #   RES=1600x1280 ./run.sh             another screen size (default 1280x1024)
 #   CD=/full/path/file.iso ./run.sh    a CD in the drive. To start from it, press Stop-A or
 #                                      wait for the ok prompt, then type: boot cdrom
+#   SHARE=/full/path/folder ./run.sh   a host folder, mounted on /Net/nfs
 # filter-next answers the bootparam, NetInfo and time requests at boot, which otherwise
 # waits a long time for them.
 # The terminal holds the QEMU monitor.
@@ -33,6 +34,6 @@ exec "$q" \
 	-device scsi-cd,scsi-id=6,drive=cd0 \
 	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:42420-:23 \
 	-net nic,model=lance,netdev=n0 \
-	-object filter-next,id=next0,netdev=n0 \
+	-object filter-next,id=next0,netdev=n0${SHARE:+,share="$SHARE"} \
 	-monitor stdio \
 	"$@"

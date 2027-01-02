@@ -104,8 +104,13 @@ open a pull request.
 | NEWS-OS | Sony NEWS (MIPS) | [4.1R](https://osarchive.dmtr.ru/os/newsos/virtual/newsos41r-nws3260-lemu.tar.lz), [4.2.1R](https://osarchive.dmtr.ru/os/newsos/virtual/newsos421-nws5000x-lemu.tar.lz), [5.0.1U](https://osarchive.dmtr.ru/os/newsos/virtual/newsos501-nws3260-lemu.tar.lz), [5.0.2U](https://osarchive.dmtr.ru/os/newsos/virtual/newsos502-nws3260-lemu.tar.lz), [6.1.2](https://osarchive.dmtr.ru/os/newsos/virtual/newsos612-nws4000-lemu.tar.lz) |
 | NeXTSTEP | NeXT Computer (68030) | [0.8](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns08computer-lemu.tar.lz), [0.9](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns09computer-lemu.tar.lz), [1.0](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns10computer-lemu.tar.lz), [1.0a](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns10acomputer-lemu.tar.lz), [2.2](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns22computer-lemu.tar.lz) |
 | NeXTSTEP | NeXTcube and NeXTstation (68040) | [2.0](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns20cube-lemu.tar.lz), [2.1](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns21color-lemu.tar.lz), [3.0](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns30station-lemu.tar.lz), [3.1](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns31turbo-lemu.tar.lz), [3.2](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns32cube-lemu.tar.lz), [3.3](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns33station-lemu.tar.lz), [3.3, Turbo Color](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns33turbocolor-lemu.tar.lz) |
+| NeXTSTEP | HP 9000/715 (PA-RISC) | [3.3](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/nextstep33hppa-lemu.tar.lz) |
+| NeXTSTEP | PC (Pentium) | [3.3](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/nextstep33x86-lemu.tar.lz) |
+| NeXTSTEP | Sun SPARCstation 20 | [3.3](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/nextstep33sparc-lemu.tar.lz) |
 | OpenBSD | OMRON LUNA-88K (88100) | [8.0](https://osarchive.dmtr.ru/os/openbsd/virt/luna88k-openbsd80-lemu.tar.lz) |
 | OPENSTEP | NeXTcube and NeXTstation (68040) | [4.0](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/os40cubeturbo-lemu.tar.lz), [4.2](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/os42color-lemu.tar.lz) |
+| OPENSTEP | PC (Pentium II) | [4.2](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/openstep42x86-lemu.tar.lz) |
+| OPENSTEP | Sun SPARCstation 20 | [4.2](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/openstep42sparc-lemu.tar.lz) |
 | OpenVMS | DEC Jensen (Alpha) | [1.5-1H1](https://osarchive.dmtr.ru/os/vms/Virtual/vms15axp-lemu.tar.lz) |
 | OpenVMS | AlphaServer ES40 (Alpha) | [8.4](https://osarchive.dmtr.ru/os/vms/Virtual/openvms84es40-lemu.tar.lz) |
 | OpenVMS | HP Integrity rx2660 (Itanium 2) | [8.4](https://osarchive.dmtr.ru/os/vms/Virtual/openvms84rx2660-lemu.tar.lz) |
@@ -114,6 +119,7 @@ open a pull request.
 | QNX | IBM PC XT (8088) | [1.1 demo](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx11xt-lemu.tar.lz), [1.2](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx12xt-lemu.tar.lz) |
 | QNX | PC (486) | [2.15](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx215x86-lemu.tar.lz), [2.21](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx221x86-lemu.tar.lz) |
 | QNX | PC (Pentium III) | [4.25](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx425x86-lemu.tar.lz), [6.0](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx60x86-lemu.tar.lz), [6.1](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx61x86-lemu.tar.lz), [6.2.1](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx621x86-lemu.tar.lz), [6.3.2](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx632x86-lemu.tar.lz), [6.4.0](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx640x86-lemu.tar.lz), [6.4.1](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx641x86-lemu.tar.lz), [6.5.0 SP1](https://osarchive.dmtr.ru/os/qnx/Virtual/qnx650x86-lemu.tar.lz) |
+| Rhapsody | PC (Pentium II) | [Developer Release 1](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/rhapsodydr1x86-lemu.tar.lz), [Developer Release 2](https://osarchive.dmtr.ru/os/nextopenstep/Qemu/rhapsodydr2x86-lemu.tar.lz) |
 | RISC iX | Acorn R140 (ARM2) | [1.21](https://osarchive.dmtr.ru/os/riscix/virt/riscix121r140-lemu.tar.lz) |
 | RISC iX | Acorn A540 (ARM3) | [1.21](https://osarchive.dmtr.ru/os/riscix/virt/riscix121a540-lemu.tar.lz) |
 | RISC/os | MIPS RS2030 (R2000A) | [4.52](https://osarchive.dmtr.ru/os/risc_os/VM/riscos452rs2030-lemu.tar.lz) |
@@ -166,10 +172,6 @@ a kit of one, add its link.
 | Lisa Workshop | Apple Lisa 2 (68000) | [2.0 with BASIC-Plus](machines/lisa/basic20/run.sh), [2.0](machines/lisa/lpw20/run.sh), [3.0](machines/lisa/lpw30/run.sh) |
 | MacWorks XL | Apple Macintosh XL (68000) | [3.0](machines/lisa/macxl/run.sh) |
 | MorphOS | Pegasos II (PowerPC G4) | [3.21](machines/pegasos2/morphos/run.sh) |
-| NeXTSTEP | PC (Pentium) | [3.3](machines/pc/ns33/run.sh) |
-| NeXTSTEP | Sun SPARCstation 20 | [3.3](machines/sun4m/ns33/run.sh) |
-| OPENSTEP | PC (Pentium II) | [4.2](machines/pc/os42/run.sh) |
-| OPENSTEP | Sun SPARCstation 20 | [4.2](machines/sun4m/os42/run.sh) |
 | OS/2 | IBM 40P (PowerPC) | [PowerPC Beta 1](machines/40p/os2beta1/run.sh) |
 | RISC OS | Acorn A3000 (ARM2) | [2.00](machines/acorn/ro200a3000/run.sh) |
 | RISC OS | Acorn A5000 (ARM3) | [3.10](machines/acorn/ro310a5000/run.sh) |

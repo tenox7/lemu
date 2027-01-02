@@ -10,6 +10,9 @@ set cdfile=
 set fdfile=
 if not "%ISO%"=="" set cdfile=,format=raw,file="%ISO%"
 if not "%FLOPPY%"=="" set fdfile=,format=raw,file="%FLOPPY%"
+rem set SHARE=C:\path\folder gives the guest a host folder on /Net/nfs.
+set sharearg=
+if not "%SHARE%"=="" set sharearg=,share="%SHARE%"
 bin\windows-%arch%\qemu-system-i386.exe ^
  -name "OPENSTEP 4.2 Pentium II PC" ^
  -M pc,usb=off -cpu pentium2 -m 512 ^
@@ -22,6 +25,6 @@ bin\windows-%arch%\qemu-system-i386.exe ^
  -device i82557b,netdev=n0,chip-model=on ^
  -device sb16 ^
  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:42486-:23 ^
- -object filter-next,id=next0,netdev=n0 ^
+ -object filter-next,id=next0,netdev=n0%sharearg% ^
  -monitor stdio ^
  %*

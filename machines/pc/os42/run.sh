@@ -21,6 +21,7 @@ esac
 # usb=off: they are PS/2 devices, and this system has no USB.
 #   CD=/full/path/file.iso ./run.sh       a CD in the drive
 #   FLOPPY=/full/path/file.img ./run.sh   a floppy in the drive; it starts from it
+#   SHARE=/full/path/folder ./run.sh      a host folder, mounted on /Net/nfs
 # filter-next answers the bootparam, NetInfo and time requests at boot, which
 # otherwise waits a long time for them.
 # The terminal holds the QEMU monitor.
@@ -36,6 +37,6 @@ exec "$q" \
  -device i82557b,netdev=n0,chip-model=on \
  -device sb16 \
  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:42486-:23 \
- -object filter-next,id=next0,netdev=n0 \
+ -object filter-next,id=next0,netdev=n0${SHARE:+,share="$SHARE"} \
  -monitor stdio \
  "$@"

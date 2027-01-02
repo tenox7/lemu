@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (c) 2026 Natalia Portillo <claunia@claunia.com>
-# Pack an HP-UX kit: the disk, run.sh, run.cmd, README.txt, the firmware and
+# Pack an HP-UX or NeXTSTEP kit for HP PA-RISC: the disk, run.sh, run.cmd, README.txt, the firmware and
 # qemu-system-hppa for macOS, Linux and Windows.
 # hpux1020: HP-UX 10.20 on the HP B160L; VMDIR holds the disk hpux.img (qcow2).
 # hpux1020nnm: HP-UX 10.20 with OpenView NNM 6.1 on the B160L; VMDIR holds hpux.img.
@@ -12,11 +12,12 @@
 # hpux11v1: HP-UX 11i v1 on the HP B160L; VMDIR holds the disk hpux.img (qcow2).
 # hpux11v2: HP-UX 11i v2 (64-bit) on the HP C3700; VMDIR holds the disk hpux1123.qcow2.
 # hpux11v3: HP-UX 11i v3 on the HP A400 (pluto=on); VMDIR holds the disk hpux1131.qcow2.
+# ns33: NeXTSTEP 3.3 on the HP 9000/715; VMDIR holds the disk ns33.qcow2.
 # The pack converts the disk, which leaves its snapshots (savevm) out.
 # BINDIR is STAGE/hppa from ../../release/stage.sh.
-# usage: mkrelease.sh hpux1020|hpux1020nnm|hpux905|hpux907|hpux907nnm|hpux1100|hpux11v1|hpux11v2|hpux11v3 VMDIR BINDIR OUT.tar.lz
+# usage: mkrelease.sh hpux1020|hpux1020nnm|hpux905|hpux907|hpux907nnm|hpux1100|hpux11v1|hpux11v2|hpux11v3|ns33 VMDIR BINDIR OUT.tar.lz
 set -e
-[ $# -eq 4 ] || { echo "usage: $0 hpux1020|hpux1020nnm|hpux905|hpux907|hpux907nnm|hpux1100|hpux11v1|hpux11v2|hpux11v3 VMDIR BINDIR OUT.tar.lz" >&2; exit 1; }
+[ $# -eq 4 ] || { echo "usage: $0 hpux1020|hpux1020nnm|hpux905|hpux907|hpux907nnm|hpux1100|hpux11v1|hpux11v2|hpux11v3|ns33 VMDIR BINDIR OUT.tar.lz" >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 os=$1 vm=$2 bin=$3 out=$4
 # the B160L and the 715 boot the 32-bit SeaBIOS-hppa firmware, the C3700 the
@@ -34,6 +35,7 @@ hpux11v2) name=hpux11v2c3700-lemu img=$vm/hpux1123.qcow2
 	fw="hppa-firmware64.img hppa-sti-artist.rom" ;;
 hpux11v3) name=hpux11v3a400-lemu img=$vm/hpux1131.qcow2
 	fw="hppa-firmware64.img vgabios-ati.bin hppa-sti-radeon.rom" ;;
+ns33) name=nextstep33hppa-lemu img=$vm/ns33.qcow2 ;;
 *) echo "unknown OS: $os" >&2; exit 1 ;;
 esac
 # the macOS binaries must be signed with the Developer ID and notarized

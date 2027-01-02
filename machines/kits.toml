@@ -1048,14 +1048,23 @@ url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/ns33turbocolor-lemu.tar.lz
 [[kit]]
 system = "NeXTSTEP"
 version = "3.3"
+machine = "HP 9000/715 (PA-RISC)"
+run = "hppa/ns33"
+url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/nextstep33hppa-lemu.tar.lz"
+
+[[kit]]
+system = "NeXTSTEP"
+version = "3.3"
 machine = "PC (Pentium)"
 run = "pc/ns33"
+url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/nextstep33x86-lemu.tar.lz"
 
 [[kit]]
 system = "NeXTSTEP"
 version = "3.3"
 machine = "Sun SPARCstation 20"
 run = "sun4m/ns33"
+url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/nextstep33sparc-lemu.tar.lz"
 
 [[kit]]
 system = "OpenBSD"
@@ -1083,12 +1092,14 @@ system = "OPENSTEP"
 version = "4.2"
 machine = "PC (Pentium II)"
 run = "pc/os42"
+url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/openstep42x86-lemu.tar.lz"
 
 [[kit]]
 system = "OPENSTEP"
 version = "4.2"
 machine = "Sun SPARCstation 20"
 run = "sun4m/os42"
+url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/openstep42sparc-lemu.tar.lz"
 
 [[kit]]
 system = "OpenVMS"
@@ -1214,6 +1225,20 @@ version = "6.5.0 SP1"
 machine = "PC (Pentium III)"
 run = "pc/qnx650"
 url = "https://osarchive.dmtr.ru/os/qnx/Virtual/qnx650x86-lemu.tar.lz"
+
+[[kit]]
+system = "Rhapsody"
+version = "Developer Release 1"
+machine = "PC (Pentium II)"
+run = "pc/rdr1"
+url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/rhapsodydr1x86-lemu.tar.lz"
+
+[[kit]]
+system = "Rhapsody"
+version = "Developer Release 2"
+machine = "PC (Pentium II)"
+run = "pc/rdr2"
+url = "https://osarchive.dmtr.ru/os/nextopenstep/Qemu/rhapsodydr2x86-lemu.tar.lz"
 
 [[kit]]
 system = "RISC iX"

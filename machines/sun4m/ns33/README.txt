@@ -4,8 +4,11 @@ Run ./run.sh (macOS 26+ arm64 or 13+ x86_64, Linux x86_64/aarch64 with glibc 2.3
 Sun's OpenBoot 2.25 starts the disk by itself. It keeps its settings in nvram.bin. It counts 448 MB, as the CG14 takes one memory slot.
 The option that NeXTSTEP needs is in run.sh: without irq-latency-us=250 it hangs, often while it installs. If it still hangs, change it to 500. machines/sun4m/README.md in the QEMU source has the reasons.
 The screen is 1280x1024. RES=1600x1280 ./run.sh gives another size, such as 1152x900 or 1600x1280 (Windows: set RES=1600x1280, then run.cmd).
+Installed: NeXTSTEP 3.3 RISC with User Patch 3, and NeXTSTEP Developer 3.3 (cc, Project Builder, Interface Builder).
+It logs in by itself as me, a user with no password; su in a Terminal window (/NextApps) makes you root, no password. telnet localhost 33420: log in as me. It refuses root over telnet.
+The disk is set up for the Internet (router 10.0.2.2, name server 10.0.2.3). SHARE=/full/path/folder ./run.sh gives the guest a host folder on /Net/nfs (Windows: set SHARE=C:\path\folder, then run.cmd).
 Click in the QEMU window to grab the mouse; Ctrl-Alt-G (Ctrl-Option-G on a Mac) lets it go.
-Network is QEMU user mode NAT: the guest gets 10.0.2.15, and QEMU answers its bootparam, NetInfo and time requests, so the network step of the boot takes about 20 seconds and not minutes. telnet localhost 33420 reaches it, but it refuses root over telnet: make a user with UserManager in /NextAdmin first.
+Network is QEMU user mode NAT: the guest gets 10.0.2.15, and QEMU answers its bootparam, NetInfo and time requests, so the network step of the boot takes about 20 seconds and not minutes.
 Extra QEMU options are passed through, e.g. ./run.sh -display vnc=127.0.0.1:1.
 The terminal holds the QEMU monitor. quit there stops QEMU at once.
 

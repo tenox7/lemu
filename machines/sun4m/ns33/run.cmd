@@ -9,6 +9,9 @@ rem set RES=1600x1280 before run.cmd gives another screen size; set ISO=C:\path\
 if "%RES%"=="" set RES=1280x1024
 set cdfile=
 if not "%ISO%"=="" set cdfile=,format=raw,file="%ISO%"
+rem set SHARE=C:\path\folder gives the guest a host folder on /Net/nfs.
+set sharearg=
+if not "%SHARE%"=="" set sharearg=,share="%SHARE%"
 bin\windows-%arch%\qemu-system-sparc.exe ^
  -name "NeXTSTEP 3.3 SPARC SS-20" ^
  -M SS-20 -bios ss20-obp-2.25.bin -m 512 ^
@@ -21,6 +24,6 @@ bin\windows-%arch%\qemu-system-sparc.exe ^
  -device scsi-cd,scsi-id=6,drive=cd0 ^
  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:33420-:23 ^
  -net nic,model=lance,netdev=n0 ^
- -object filter-next,id=next0,netdev=n0 ^
+ -object filter-next,id=next0,netdev=n0%sharearg% ^
  -monitor stdio ^
  %*

@@ -10,12 +10,15 @@ set cdfile=
 set fdfile=
 if not "%ISO%"=="" set cdfile=,format=raw,file="%ISO%"
 if not "%FLOPPY%"=="" set fdfile=,format=raw,file="%FLOPPY%"
+rem set SHARE=C:\path\folder gives the guest a host folder on /Net/nfs.
+set sharearg=
+if not "%SHARE%"=="" set sharearg=,share="%SHARE%"
 bin\windows-%arch%\qemu-system-i386.exe ^
  -name "NeXTSTEP 3.3 Pentium PC" ^
  -M pc,usb=off -cpu pentium -m 128 ^
  -global i8042.mouse-throttle=on -global isa-i8259.cascade-drop=on ^
  -global isa-i8259-pic.edge-irqs=0xc00 ^
- -vga none -device et4000 ^
+ -vga s3vision ^
  -boot order=ac,menu=off ^
  -device aha154x,id=scsi0,romfile=fw/aha1540b320_330.bin ^
  -drive file=ns33.qcow2,if=none,id=hd0,format=qcow2 ^
@@ -26,6 +29,6 @@ bin\windows-%arch%\qemu-system-i386.exe ^
  -device am79c965,netdev=n0 ^
  -device sb16,dma16=7 ^
  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:33486-:23 ^
- -object filter-next,id=next0,netdev=n0 ^
+ -object filter-next,id=next0,netdev=n0%sharearg% ^
  -monitor stdio ^
  %*
