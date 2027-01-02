@@ -18,6 +18,7 @@
 #define IOMMU_TSB       (PSYCHO + 0x208)
 #define TIMER0_COUNT    (PSYCHO + 0x1c00)
 #define TIMER0_LIMIT    (PSYCHO + 0x1c08)
+#define PCI_CSR_A       (PSYCHO + 0x2000)
 #define OBIO_ICLR(ino)  (PSYCHO + 0x1800 + ((ino) - 0x20) * 8)
 #define OBIO_INT_DIAG   (PSYCHO + 0xa808)
 #define CONFIG(dev, fn, reg) \
@@ -116,6 +117,22 @@ static void test_timer(void)
     g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 0);
     qtest_clock_step(qts, 999 * 1000);
     g_assert_cmpint(qtest_readq(qts, TIMER0_COUNT), ==, 999);
+    qtest_quit(qts);
+}
+
+/* A 32-bit write leaves the other half of a register as it was */
+static void test_half_writes(void)
+{
+    static const uint64_t regs[] = { PCI_CSR_A, IOMMU_TSB };
+    QTestState *qts = start("");
+
+    for (int i = 0; i < ARRAY_SIZE(regs); i++) {
+        qtest_writeq(qts, regs[i], 0x0000000300002000ULL);
+        qtest_writel(qts, regs[i] + 4, 0x4000);
+        g_assert_cmphex(qtest_readq(qts, regs[i]), ==, 0x0000000300004000ULL);
+        qtest_writel(qts, regs[i], 1);
+        g_assert_cmphex(qtest_readq(qts, regs[i]), ==, 0x0000000100004000ULL);
+    }
     qtest_quit(qts);
 }
 
@@ -370,6 +387,7 @@ int main(int argc, char **argv)
     qtest_add_func("/ultra80/nvram", test_nvram);
     qtest_add_func("/ultra80/cpus", test_cpus);
     qtest_add_func("/ultra80/psycho/timer", test_timer);
+    qtest_add_func("/ultra80/psycho/half-writes", test_half_writes);
     qtest_add_data_func("/ultra80/scsi-dma/0", GINT_TO_POINTER(0),
                         test_scsi_dma);
     qtest_add_data_func("/ultra80/scsi-dma/1", GINT_TO_POINTER(1),

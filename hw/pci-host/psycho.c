@@ -280,11 +280,13 @@ static void psycho_write(void *opaque, hwaddr addr, uint64_t val,
 {
     PsychoState *s = opaque;
     uint64_t *reg = &s->regs[addr >> 3];
+    uint64_t keep = 0;
     PsychoTimer *t;
 
     trace_psycho_write(addr, val, size);
     if (size == 4) {
         /* the other half keeps its value, but not as bits to clear */
+        keep = addr & 4 ? 0xffffffff00000000ULL : 0xffffffffULL;
         val = addr & 4 ? val : val << 32;
         if (addr >= SLOT_IMAP && addr < PCI_REGS(0) && !(addr & 4)) {
             return;
@@ -303,7 +305,7 @@ static void psycho_write(void *opaque, hwaddr addr, uint64_t val,
         break;
     case PSYCHO_CSR:
         /* bits 1 and 2 are errors, which nothing here sets: write 1 to clear */
-        *reg = (*reg & ~0xfULL) | (val & 0x9);
+        *reg = (*reg & (keep | ~0xfULL)) | (val & 0x9);
         break;
     case UE_AFSR:
     case CE_AFSR:
@@ -316,7 +318,7 @@ static void psycho_write(void *opaque, hwaddr addr, uint64_t val,
     case PCI_REGS(PSYCHO_BUS_A) + PCI_CSR:
     case PCI_REGS(PSYCHO_BUS_B) + PCI_CSR:
         /* nothing here sets the error bits */
-        *reg = val & ~PCI_CSR_W1C;
+        *reg = (*reg & keep) | (val & ~PCI_CSR_W1C);
         break;
     case PCI_REGS(PSYCHO_BUS_A) + STRBUF_PFLUSH:
     case PCI_REGS(PSYCHO_BUS_B) + STRBUF_PFLUSH:
@@ -366,7 +368,7 @@ static void psycho_write(void *opaque, hwaddr addr, uint64_t val,
         break;
     default:
         /* the ECC control, the diagnostics */
-        *reg = val;
+        *reg = (*reg & keep) | val;
         break;
     }
 }
