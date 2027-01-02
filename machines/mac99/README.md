@@ -126,6 +126,11 @@ up. The machine says PowerMac3,1, which sleeps through its PMU, and mac99 has
 the CUDA. `via=pmu` does not help: the keyboard is not identified. The
 kits' disks have sleep off in Energy Saver.
 
+On 10.4.11 the Screen Saver page of System Preferences crashes the first
+time it is opened after a boot (`gleFlushPrimitiveTCLFunc`, from Flurry's
+preview, which draws from two threads). The next time it works, and so does
+the screen saver itself.
+
 ## Firmware
 
 [firmware/build.sh](firmware/build.sh) builds `pc-bios/openbios-ppc-mac99`,

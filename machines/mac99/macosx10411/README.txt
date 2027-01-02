@@ -12,6 +12,7 @@ Network is QEMU user mode NAT on the Sun GEM Ethernet: Mac OS X takes its addres
 The desktop comes up at 1280x1024, which the card's monitor asks for. For another size change xres, yres and -g in run.sh or run.cmd.
 Mac OS X logs in by itself as "user", an administrator. The password is: password
 Sleep is off in Energy Saver. Do not choose Sleep in the Apple menu: this machine does not wake up again.
+The Screen Saver page of System Preferences can quit the first time you open it after a boot: click Reopen. The screen saver itself works.
 Shut down from the Apple menu before closing QEMU.
 Mac OS X 10.4.11 is not free software: see apple.com for its license.
 macOS: if the binary is blocked, run xattr -cr . in this folder.
