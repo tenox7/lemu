@@ -344,8 +344,14 @@ a real machine, set up for the kit:
   type and will not run X on type 0. Both have `SCSIFSDiscs 1`,
   `FileSystem SCSI`, `SCSIFSDrive 4`, `Boot`, `NoCaps`, and RISCiXFS's
   `Device sd0` (the major digit is needed), `Unit 0`, `Partition 0`.
-- X11: type `x` at the console `login:` prompt (xdm, then a Motif or MIT
-  session), as RISC iX intends.
+- X11: RISC iX leaves the console as a text login, where the user `x` starts
+  xdm. The kits start X at boot: xdm runs the server itself when its
+  `/etc/xdm/Xservers` names one and there is no `/etc/xdm/Xconfig`. A block
+  in `/etc/rc.X` writes `Xservers` at each boot, with the server and the
+  options that `xadmin` gives for the monitor, so `./run.sh colour` works
+  too. The files before the change are `/etc/rc.X.orig` and
+  `/etc/xdm/Xservers.orig`. With `Xconfig` there again (`AUTHOR /etc/rc.X`),
+  the text login is back.
 
 What the guest needed from the hardware:
 
